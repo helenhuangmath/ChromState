@@ -277,6 +277,8 @@ class StateTransfer:
         self.colors = list(bulk_seg.colors)
         self.feature_names = names
 
+        from ._threads import model_thread_limit
+
         # Chromosome-grouped CV: how much of the bulk state is recoverable from proxies.
         uniq = np.unique(chrom[idx])
         folds = np.array_split(rng.permutation(uniq), min(n_splits, len(uniq)))
@@ -285,8 +287,9 @@ class StateTransfer:
             te = np.isin(chrom[idx], held)
             if te.all() or not te.any():
                 continue
-            est = self._make().fit(X[idx][~te], y[idx][~te], sample_weight=w[idx][~te])
-            pred[te] = est.classes_[est.predict_proba(X[idx][te]).argmax(axis=1)]
+            with model_thread_limit(len(idx)):  # small tables: one OpenMP thread
+                est = self._make().fit(X[idx][~te], y[idx][~te], sample_weight=w[idx][~te])
+                pred[te] = est.classes_[est.predict_proba(X[idx][te]).argmax(axis=1)]
         ok = pred >= 0
         rows = []
         for k, lbl in enumerate(self.labels):
@@ -301,7 +304,8 @@ class StateTransfer:
 
         ari = float(adjusted_rand_score(y[idx][ok], pred[ok])) if ok.any() else float("nan")
         self.cv_report.attrs.update({"accuracy": acc, "ari": ari})
-        self.estimator_ = self._make().fit(X[idx], y[idx], sample_weight=w[idx])
+        with model_thread_limit(len(idx)):
+            self.estimator_ = self._make().fit(X[idx], y[idx], sample_weight=w[idx])
         self.classes_ = np.asarray(self.estimator_.classes_)
         self.note = (f"State transfer trained on {len(idx):,} bulk bins with features {names}. "
                      f"Chromosome-held-out accuracy of the bulk top state from proxies: {acc:.3f} "
@@ -313,7 +317,10 @@ class StateTransfer:
         X, names, _ = proxy_features(proxy, expression, features, self.neighbourhood)
         if names != self.feature_names:
             raise ValueError(f"feature mismatch: trained on {self.feature_names}, got {names}")
-        proba = self.estimator_.predict_proba(X)
+        from ._threads import model_thread_limit
+
+        with model_thread_limit(*X.shape):
+            proba = self.estimator_.predict_proba(X)
         post = np.zeros((proxy.n_rows, len(self.labels)))
         post[:, self.classes_] = proba
         return post

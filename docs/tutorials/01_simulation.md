@@ -1,371 +1,371 @@
-# Tutorial 1 — Simulation: checking ChromState against known ground truth
+<!-- Built by tools/run_tutorial.py from 01_simulation.src.md: every output block below was printed by that run. Edit the source, not this file. -->
 
+# Tutorial 1 — Getting started with simulated data
 
-Pre-generated [simulation figures](https://github.com/helenhuangmath/ChromState/blob/main/docs/figures/README.md#simulation) are included for browsing.
+This tutorial runs ChromState end to end on a small simulated experiment: two
+conditions, six histone marks, two short chromosomes. Because the data are simulated,
+every state is known in advance, so you can see what ChromState gets right before
+using it on your own data. Everything here runs in about a minute on a laptop.
 
-This tutorial simulates a two-condition chromatin experiment in which every state, every
-bivalent region and every perturbed region is known in advance. It then runs the
-ChromState workflow on the simulated data and checks each result against that truth.
+We will:
 
-You will:
-- recover the true states;
-- detect bivalent regions;
-- find the regions changed by a perturbation;
-- see why normalisation and binarisation matter;
-- benchmark ChromState against competing statistical models on identical input.
+1. generate the data and a first report with `chromstate demo`;
+2. choose the number of states with `chromstate selectk`;
+3. fit the model with `chromstate fit`;
+4. compare the two conditions with `chromstate views`.
 
-**Time:** about 2 minutes on a laptop. **Requires:** `pip install -e ".[all]"` (see the
-main [README](https://github.com/helenhuangmath/ChromState#readme)).
+## Setup
 
----
+Install ChromState (see [Installation](https://helenhuangmath.github.io/ChromState/docs/INSTALL.html)):
 
-## 1. The simulator
+```bash
+pip install "chromstate[all] @ git+https://github.com/helenhuangmath/ChromState.git"
+```
 
-`cs.simulate()` draws read counts from a hidden Markov model whose parameters are known.
-It returns two objects:
-- **`ds`**, the dataset: only what a real analysis would see, namely binned read counts
-  for each sample and mark;
-- **`truth`**, the answer key: true states, emission means, the bivalent and responder
-  regions, depth factors and spike-in counts.
+```bash
+chromstate --version
+```
 
-By default it simulates six marks (H3K4me3, H3K4me1, H3K27ac, H3K36me3, H3K27me3,
-H3K9me3) and seven states: quiescent, active TSS, active enhancer, transcribed,
-Polycomb-repressed, heterochromatin and bivalent TSS. Bins in the two samples share one
-underlying state path, so they can be compared one to one.
+```text
+1.1.0
+```
 
-Three options make the simulation realistic:
+## 1. Simulate an experiment
 
-| Option | Effect |
+`chromstate demo` simulates the experiment, writes it to disk as ordinary input files,
+analyses it, and checks the result against the known truth.
+
+```bash
+chromstate demo -o demo_out
+```
+
+```text
+[demo] writing simulated BED read files + ChromHMM-style manifest
+[demo] loaded 12,000 bin-rows x 6 marks from 12 files
+[demo] BED round-trip fidelity vs in-memory counts: r = 1.0000
+[demo] fitting ChromState (negative-binomial HMM, joint across both samples)
+[demo] restarts run: 5, 5 reached the best optimum
+[demo] state recovery vs ground truth: ARI=0.993 accuracy=0.996
+[demo] states found: Quies, ReprPC, Het, Tx, TssBiv, EnhA, TssA
+[demo] quantified 12,000 bins; 0.6% of bins are low-confidence calls
+[demo] bivalency detection: AUPRC=0.907 (random baseline 0.078)
+[demo] differential testing: No p-values: group sizes are 1 and 1. At least 2 replicates per group are required to estimate within-group variability. Effect sizes below are descriptive only.
+[demo] optimal-transport distance between conditions: 0.0285
+[demo] benchmarking against ChromHMM-like, Segway-like, GMM, k-means, naive signal
+[demo] rendering figures
+[demo] wrote 13 figures to demo_out/figures
+[demo] report written to demo_out/REPORT.md
+[demo] finished in 22.8s
+```
+
+The simulated reads are in `demo_out/data`, next to a sample table in the format
+ChromHMM uses: one line per sample and mark, then the file.
+
+```bash
+cat demo_out/data/cellmarkfiletable.txt
+```
+
+```text
+control	H3K4me3	control_H3K4me3.bed		bed
+control	H3K4me1	control_H3K4me1.bed		bed
+control	H3K27ac	control_H3K27ac.bed		bed
+control	H3K36me3	control_H3K36me3.bed		bed
+control	H3K27me3	control_H3K27me3.bed		bed
+control	H3K9me3	control_H3K9me3.bed		bed
+treated	H3K4me3	treated_H3K4me3.bed		bed
+treated	H3K4me1	treated_H3K4me1.bed		bed
+treated	H3K27ac	treated_H3K27ac.bed		bed
+treated	H3K36me3	treated_H3K36me3.bed		bed
+treated	H3K27me3	treated_H3K27me3.bed		bed
+treated	H3K9me3	treated_H3K9me3.bed		bed
+```
+
+```bash
+head -3 demo_out/data/control_H3K4me3.bed
+```
+
+```text
+chr1	953	954	r	0	+
+chr1	1566	1567	r	0	+
+chr1	1424	1425	r	0	+
+```
+
+Each line of a BED file is one read. The two samples, `control` and `treated`, share
+the same chromatin except in one place: in `treated`, half of the bivalent promoters
+(H3K4me3 together with H3K27me3) have become active promoters.
+
+The demo writes a report, `demo_out/REPORT.md`, with its checks against the truth. The
+first lines:
+
+```bash
+sed -n '/## State recovery/,/States discovered/p' demo_out/REPORT.md
+```
+
+```text
+## State recovery
+
+- Adjusted Rand index vs truth: **0.993**
+- Accuracy after optimal state matching: **0.996**
+- States discovered: Quies, ReprPC, Het, Tx, TssBiv, EnhA, TssA
+```
+
+An adjusted Rand index of 1 would mean every bin is in the right state. The rest of
+this tutorial does the same analysis step by step on the files in `demo_out/data`, the
+way you would on your own data.
+
+## 2. Choose the number of states
+
+`chromstate selectk` fits each candidate number of states on part of the genome and
+scores it on the rest:
+
+```bash
+chromstate selectk --manifest demo_out/data/cellmarkfiletable.txt \
+                   --chrom-sizes demo_out/data/chrom.sizes \
+                   --candidates 4,5,6,7,8,9 -o selectk_out
+```
+
+```text
+[chromstate] 12 input files, 6,000 bins
+[chromstate] matrix 12,000 x 6 (2 samples)
+[chromstate] WARNING: median_ratio normalisation assumes no global change in mark abundance between samples. If this experiment involves a perturbation expected to change a mark genome-wide (EZH2i, DNMTi, LSD1i), use spike-in normalisation instead -- otherwise the global effect will be normalised away.
+
+[chromstate] best K by held-out likelihood: 9
+K=  4  heldout/bin=-13.0942
+K=  5  heldout/bin=-12.8228
+K=  6  heldout/bin=-12.6515
+K=  7  heldout/bin=-12.2210
+K=  8  heldout/bin=-12.0854
+K=  9  heldout/bin=-12.0329
+ n_states   train_loglik  heldout_loglik  heldout_loglik_per_bin           bic           aic  restart_spread  n_params
+        4 -113660.442883   -39282.504309              -13.094168 227730.609860 227410.885767        2.467904        45
+        5 -111493.603411   -38468.256322              -12.822752 223533.505612 223107.206821        0.986323        60
+        6 -109957.232506   -37954.383677              -12.651461 220615.548460 220068.465011        2.028064        77
+        7 -105826.704823   -36663.063984              -12.221021 212527.487713 211845.409647        0.083007        96
+        8 -104915.699163   -36256.191386              -12.085397 210896.680969 210065.398325        1.497219       117
+        9 -104493.022909   -36098.823185              -12.032941 210260.742998 209266.045818      378.090300       140
+```
+
+The score is the log-likelihood per bin on the held-out part (`heldout/bin`, higher is
+better). `selectk` reports the highest, nine states, but most of the gain is made by
+seven: the step from six to seven is the largest (+0.43), and the steps after it are
+small (+0.14, +0.05). We use seven, which is also the number of states that was
+simulated. On real data the score usually keeps creeping up, so look for the point where
+it flattens rather than the maximum. The table is saved as
+`selectk_out/model_selection.tsv` and drawn in `selectk_out/model_selection.pdf`.
+
+## 3. Fit the model
+
+```bash
+chromstate fit --manifest demo_out/data/cellmarkfiletable.txt \
+               --chrom-sizes demo_out/data/chrom.sizes \
+               -k 7 -o fit_out
+```
+
+```text
+[chromstate] 12 input files, 6,000 bins
+[chromstate] matrix 12,000 x 6 (2 samples)
+[chromstate] WARNING: median_ratio normalisation assumes no global change in mark abundance between samples. If this experiment involves a perturbation expected to change a mark genome-wide (EZH2i, DNMTi, LSD1i), use spike-in normalisation instead -- otherwise the global effect will be normalised away.
+[chromstate] fitting K=7 (auto) …
+[chromstate] loglik -142,402.2  converged=True restart spread 3.0
+[chromstate] wrote 9 figures
+[chromstate] done -> fit_out
+```
+
+```bash
+ls fit_out fit_out/figures
+```
+
+```text
+fit_out:
+control_segments.bed
+emissions.tsv
+figures
+occupancy.tsv
+quantification.tsv.gz
+states.tsv
+summary.tsv
+transitions.tsv
+treated_segments.bed
+
+fit_out/figures:
+attribution.pdf
+bivalency.pdf
+confidence.pdf
+coverage.pdf
+emissions.pdf
+occupancy.pdf
+state_flow.pdf
+track.pdf
+transitions.pdf
+```
+
+The main outputs:
+
+| File | Content |
 |---|---|
-| `blur=0.35` | 35% of bins get a profile mixed from two states (weight 0.25–0.5). Real chromatin shades between states, and without blur every method looks perfectly confident. |
-| `perturbation={"responder_fraction": 0.5, "from_state": "TssBiv", "to_state": "TssA"}` | In the treated sample, half of the bivalent bins switch to active promoters, like a drug releasing poised genes. |
-| `perturbation={"global_mark_loss": {"H3K27me3": 0.35}}` | Only 35% of H3K27me3 remains genome-wide, as after EZH2 inhibition. |
+| `states.tsv` | name, colour and naming rule of each state, and its share of the genome |
+| `emissions.tsv` | mean reads per bin of each mark in each state |
+| `<sample>_segments.bed` | the state of every bin, one file per sample; opens in IGV or the UCSC browser |
+| `quantification.tsv.gz` | per bin and sample: the probability of every state, confidence, bivalency |
+| `figures/` | the plots below, as PDF |
 
-With replicates, pass `treated=[...]` to say which samples receive the perturbation.
-
-```python
-import chromstate as cs
-
-ds, truth = cs.simulate(
-    n_bins=3000, n_chroms=2, seed=1, blur=0.35,
-    perturbation={"responder_fraction": 0.5, "from_state": "TssBiv", "to_state": "TssA"},
-)
-ds.samples      # ['control', 'treated']
-truth.labels    # ['Quies', 'TssA', 'EnhA', 'Tx', 'ReprPC', 'Het', 'TssBiv']
-```
-
-The dataset has 2 samples × 2 chromosomes × 3,000 bins = 12,000 rows.
-
----
-
-## 2. Fit and check state recovery
-
-```python
-cs.normalize(ds, method="median_ratio")
-seg = cs.fit(ds, n_states=truth.n_states, seed=0)
-
-from chromstate.benchmark.metrics import clustering_scores
-clustering_scores(truth.states, seg.states, truth.n_states, seg.n_states)
-# {'ari': 0.841, 'ami': 0.823, 'v_measure': 0.823, 'matched_accuracy': 0.916, ...}
-```
-
-ChromState recovers the seven states with an adjusted Rand index of 0.84 and 92%
-matched accuracy. Because 35% of bins are deliberately mixed, perfect accuracy is not
-attainable. The automatic names match the true ones (`seg.labels` contains `TssA`,
-`TssBiv`, `ReprPC`, `Het`, `Tx`, `EnhA` and `Quies`).
-
----
-
-## 3. Bivalency
-
-```python
-from chromstate.benchmark.metrics import bivalency_truth_from_states, detection_scores
-
-table = cs.quantify(seg)
-is_bivalent = bivalency_truth_from_states(truth.states, truth.bivalent_state)
-
-detection_scores(table["biv_within_state"].to_numpy(), is_bivalent)
-# {'auroc': 0.979, 'auprc': 0.786, 'baseline_auprc': 0.078, ...}
-detection_scores(table["bivalency_score"].to_numpy(), is_bivalent)
-# {'auroc': 0.953, 'auprc': 0.674, ...}
-```
-
-ChromState provides two bivalency scores:
-
-| Score | What it measures | AUPRC |
-|---|---|---|
-| Posterior-level `biv_within_state` | Bivalency carried by a single inferred state | 0.786 |
-| Signal-level `bivalency_score` | Harmonic mean of normalised H3K4me3 and H3K27me3 | 0.674 |
-
-Both are far above the random baseline of 0.078. The posterior-level score is the better
-one here because it uses all six marks through the fitted states.
-
----
-
-## 4. Detecting the perturbation
-
-```python
-prop = cs.transition_propensity(seg, "control", "treated")    # one row per matched bin
-is_responder = truth.responder_mask[ds.sample_mask("treated")]
-
-detection_scores(prop["tv_distance"].to_numpy(), is_responder)
-# {'auroc': 0.959, 'auprc': 0.698, 'baseline_auprc': 0.052, ...}
-
-cs.state_flow(seg, "control", "treated").loc["TssBiv"]
-# TssBiv 0.56, TssA 0.34, ReprPC 0.04, ...
-```
-
-- **Detection.** `tv_distance` is the fraction of a bin's state composition that moved
-  between conditions. It ranks the true responder bins with AUROC 0.96.
-- **Flow.** The state-flow row for bivalent TSS recovers the simulated switch: 34% of
-  bivalent mass moves to active TSS, close to the simulated 50% responder fraction, the
-  rest diluted by blurred bins.
-- **Noise.** Without blur, detection is almost perfect (`run_perturbation_experiment`
-  below gives AUPRC 0.99). Ambiguous bins are what make the task hard.
-
----
-
-## 5. Why spike-in normalisation matters
-
-ChIP-seq and CUT&RUN libraries report the *relative* distribution of reads. A global
-loss of a mark is therefore rescaled away by depth-based normalisation.
-
-```python
-from chromstate.benchmark.run import run_normalization_experiment
-
-run_normalization_experiment(n_bins=3000, seed=1)[["method", "biology_absorbed"]]
-#          method  biology_absorbed
-#           depth             0.356
-#    median_ratio             0.351
-#         spikein             1.000
-```
-
-`biology_absorbed` is the fraction of the true 65% H3K27me3 loss that survives
-normalisation. Depth and median-of-ratios scaling erase the effect, returning about the
-35% that a complete erasure would give. Spike-in normalisation preserves it exactly.
-Use `cs.normalize(ds, method="spikein", spikein=...)` whenever a treatment may change a
-mark genome-wide.
-
----
-
-## 6. What binarisation discards
-
-ChromHMM binarises each mark before modelling. This experiment measures how much
-quantitative range that removes:
-
-```python
-from chromstate.benchmark.run import run_binarization_experiment
-
-run_binarization_experiment(ds)[["mark", "frac_present", "fold_range_collapsed"]]
-#     mark  frac_present  fold_range_collapsed
-#  H3K4me3          0.13                  7.33
-#  H3K4me1          0.10                  7.95
-#  H3K27ac          0.12                  7.33
-# H3K36me3          0.12                  6.50
-# H3K27me3          0.10                  4.87
-#  H3K9me3          0.08                  6.42
-```
-
-Among bins called "present", read counts span a 4.9–7.9-fold range, all collapsed onto
-the single value 1. ChromState keeps that range.
-
----
-
-## 7. Benchmarking against other models
-
-`run_comparison` fits each competing method's *statistical model* on exactly the same
-bins, with an equal restart budget:
-
-```python
-from chromstate.benchmark.run import run_comparison
-
-res = run_comparison(ds, truth, seed=1, n_restarts=2)
-res[["method", "ari", "matched_accuracy", "biv_auprc", "signal_spearman", "ece"]]
-```
-
-| Method | ARI | Accuracy | Bivalency AUPRC | Signal Spearman ρ | Calibration error |
-|---|---|---|---|---|---|
-| **ChromState** (negative-binomial HMM) | **0.841** | **0.916** | **0.786** | **0.893** | **0.054** |
-| Segway-like (Gaussian HMM) | **0.841** | 0.915 | 0.769 | 0.886 | 0.060 |
-| ChromHMM-like (binarised Bernoulli HMM) | 0.742 | 0.843 | 0.219 | 0.838 | 0.063 |
-| Gaussian mixture (no spatial model) | 0.605 | 0.732 | 0.774 | 0.856 | 0.189 |
-| k-means (hard assignment) | 0.689 | 0.845 | 0.567 | 0.860 | 0.155 |
-| Naive two-track signal (no model) | – | – | 0.674 | – | – |
-
-Perturbation detection without blur, from `run_perturbation_experiment(n_bins=3000,
-seed=1)`:
-
-| Method | Responder AUPRC | AUROC |
-|---|---|---|
-| **ChromState** | **0.991** | 0.999 |
-| Segway-like | 0.984 | 0.999 |
-| ChromHMM-like | 0.712 | 0.957 |
-
-The same analyses run end to end, with figures and a report, using:
+ChromState names each state after the marks it carries:
 
 ```bash
-chromstate demo -o demo_out          # this tutorial's settings (seed 1, blur 0.35)
-chromstate compare -o benchmark_out  # benchmark only, without blur
+cut -f2,4,5 fit_out/states.tsv | column -t -s $'\t'
 ```
 
-### 7.1 The full field: EpiCSeg, EpiSegMix, diHMM, normR and real ChromHMM
+```text
+label   rule                                                                            coverage_hard
+Quies   fold over genome mean: no mark enriched                                         0.10641666666666667
+ReprPC  fold over genome mean: H3K27me3 4.1x                                            0.13583333333333333
+Het     fold over genome mean: H3K9me3 5.8x                                             0.123
+Tx      fold over genome mean: H3K36me3 4.8x                                            0.16975
+TssBiv  fold over genome mean: H3K27me3 2.5x, H3K4me3 1.9x, H3K4me1 1.0x, H3K27ac 0.7x  0.09866666666666667
+EnhA    fold over genome mean: H3K4me1 2.8x, H3K27ac 2.0x                               0.19883333333333333
+TssA    fold over genome mean: H3K4me3 4.1x, H3K27ac 2.7x, H3K4me1 1.3x                 0.1675
+```
 
-`run_comparison` also carries reimplementations of the other published chromatin-state
-methods, and `tools/run_tools.py` runs the *actual* ChromHMM when `CHROMHMM_JAR` is set.
-The table below is the mean ± s.d. over three simulations (`--simulate 10000 --n-chroms 4
---blur 0.35`, seeds 11–13, every method asked for the true number of states, two
-restarts), produced by:
+The seven simulated states are all there: active TSS (`TssA`), bivalent TSS
+(`TssBiv`), active enhancer (`EnhA`), transcribed (`Tx`), Polycomb (`ReprPC`),
+heterochromatin (`Het`) and quiescent (`Quies`).
+
+<img src="../figures/tutorial1/emissions.png" alt="Mark signal in each state" width="480">
+
+*`figures/emissions.pdf`: mean signal of each mark (columns) in each state (rows).*
+
+<img src="../figures/tutorial1/track.png" alt="State calls along a stretch of the genome" width="640">
+
+*`figures/track.pdf`: the state calls along part of chromosome 1.*
+
+Every bin also has a probability for each state, not only a call. These are in
+`quantification.tsv.gz`, one row per bin and sample, with these columns:
 
 ```bash
-export CHROMHMM_JAR=/path/to/ChromHMM.jar
-python tools/run_tools.py run -o out --simulate 10000 --n-chroms 4 --blur 0.35 --seed 11
+zcat fit_out/quantification.tsv.gz | head -1 | tr '\t' '\n' | column -c 100
 ```
 
-| Method | Stands for | ARI | Accuracy | Bivalency AUPRC | Signal ρ | Calibration error | Runtime (s) |
-|---|---|---|---|---|---|---|---|
-| **ChromState** (NB-HMM) | this package | **0.803 ± 0.018** | **0.904 ± 0.005** | 0.785 ± 0.058 | 0.881 ± 0.006 | **0.060 ± 0.003** | 1.7 |
-| EpiSegMix-like (ZINB HMM) | a flexible per-mark count emission, geometric durations | **0.803 ± 0.018** | **0.904 ± 0.005** | 0.779 ± 0.061 | **0.882 ± 0.006** | **0.060 ± 0.003** | 0.8 |
-| diHMM-like (hierarchical, flattened) | diHMM's two-level structure | 0.798 ± 0.016 | 0.902 ± 0.004 | **0.818 ± 0.054** | 0.879 ± 0.006 | 0.064 ± 0.003 | 2.3 |
-| Segway-like (Gaussian HMM) | Segway | 0.786 ± 0.020 | 0.895 ± 0.006 | 0.743 ± 0.046 | 0.869 ± 0.007 | 0.074 ± 0.005 | 2.2 |
-| **ChromHMM 1.28 (real `LearnModel`)** | ChromHMM | 0.704 ± 0.058 | 0.804 ± 0.070 | 0.414 ± 0.278 | 0.832 ± 0.022 | 0.093 ± 0.068 | 7.9 |
-| EpiCSeg-like (negative multinomial HMM) | EpiCSeg | 0.690 ± 0.012 | 0.848 ± 0.004 | 0.796 ± 0.022 | 0.832 ± 0.017 | 0.123 ± 0.002 | 5.6 |
-| ChromHMM-like (Bernoulli HMM) | ChromHMM's model, reimplemented | 0.673 ± 0.063 | 0.794 ± 0.067 | 0.407 ± 0.265 | 0.810 ± 0.041 | 0.089 ± 0.069 | 1.5 |
-| k-means | hard assignment | 0.655 ± 0.011 | 0.829 ± 0.003 | 0.574 ± 0.024 | 0.838 ± 0.006 | 0.171 ± 0.003 | 1.5 |
-| normR-like (per-mark enrichment, no chain) | normR | 0.606 ± 0.007 | 0.802 ± 0.003 | 0.699 ± 0.028 | 0.757 ± 0.025 | 0.198 ± 0.003 | 5.6 |
-| Gaussian mixture (no chain) | – | 0.574 ± 0.023 | 0.763 ± 0.046 | 0.654 ± 0.103 | 0.838 ± 0.008 | 0.159 ± 0.039 | 0.7 |
-| Naive two-track signal | no model | – | – | 0.681 ± 0.019 | 0.744 ± 0.014 | – | 0.0 |
-
-How to read it:
-
-- **Real ChromHMM behaves like its reimplementation**, which validates the Bernoulli
-  baseline, and it is better than the reimplementation on every metric (its
-  initialisation is tuned). Its bivalency detection is the least stable number in the
-  table (0.21, 0.30 and 0.73 on the three seeds): binarisation removes the H3K4me3 to
-  H3K27me3 ratio, so whether a bivalent state is found depends on where the local
-  optimum lands.
-- **The count-based HMMs form one tier.** ChromState, the zero-inflated variant and the
-  hierarchical variant are indistinguishable on segmentation; the hierarchy helps
-  bivalency slightly (domain context keeps bivalent bins together), and zero inflation
-  does nothing here because the simulation has no excess zeros. Held-out likelihood,
-  not this table, is how to choose between them on real data (section 7.2).
-- **EpiCSeg's negative multinomial pays for coupling the marks.** One dispersion per
-  state for all marks gives the worst calibration among the HMMs and an ARI below the
-  independent NB; it also forfeits the per-mark attribution, since the likelihood no
-  longer decomposes by mark.
-- **normR is not a segmenter** and the comparison is not to its discredit: per-mark
-  enrichment without a chain lands between k-means and the GMM, and its joint-enrichment
-  bivalency score (0.70) is close to the naive two-track formula (0.68), which is what it is.
-- EpiSegMix's and diHMM's *software* has not been run here; the rows marked "-like" are
-  their published models on identical input. `tools/tools.json` carries disabled
-  adapters for both, and for normR, Segway and EpiCSeg, to be enabled when the software
-  is installed. [docs/tool_comparison.md](https://github.com/helenhuangmath/ChromState/blob/main/docs/tool_comparison.md) compares the tools
-  themselves, not just their models.
-
-### 7.2 Choosing the inference algorithm
-
-`compare_algorithms` fits each emission family on the same training chromosomes and
-scores it on held-out ones. On count input every count model is a probability mass
-function on the same observations, so their held-out log-likelihoods are directly
-comparable; the Gaussian is on log-transformed data and is shown but not comparable.
-
-```python
-from chromstate.benchmark.algorithms import compare_algorithms, speed_benchmark
-
-compare_algorithms(ds, n_states=truth.n_states, truth=truth)
+```text
+chrom			effective_states	bivalency_magnitude	llr_H3K4me3
+start			post_Quies		bivalency_balance	llr_H3K4me1
+end			post_ReprPC		signal_H3K4me3		llr_H3K27ac
+sample			post_Het		signal_H3K27me3		llr_H3K36me3
+state			post_Tx			biv_within_state	llr_H3K27me3
+state_index		post_TssBiv		biv_between_state	llr_H3K9me3
+confidence		post_EnhA		active_mass		total_llr
+margin			post_TssA		repressive_mass		top_mark
+entropy			bivalency_score		mixture_ambiguity
 ```
 
-| Emission | Held-out log-lik / bin | ARI | ECE | Saturated posteriors | Mean segment (bins; truth 8.1) | Runtime (s) |
-|---|---|---|---|---|---|---|
-| **nb** (default) | **−13.77** | **0.777** | **0.063** | 0.755 | 4.60 | 0.83 |
-| zinb | **−13.77** | **0.777** | **0.063** | 0.756 | 4.60 | 0.53 |
-| poisson | −17.87 | 0.640 | 0.152 | 0.878 | 2.83 | 0.50 |
-| gaussian (log signal) | not comparable | 0.776 | 0.070 | 0.800 | 4.35 | 1.23 |
+`post_<state>` is the probability of each state, `confidence` the probability of the
+called state and `entropy` how spread the probabilities are. `bivalency_score` measures
+how much H3K4me3 and H3K27me3 a bin carries together, and the `llr_<mark>` columns say
+how much each mark contributed to the call.
 
-The Poisson row is the reason the default is a negative binomial: without a dispersion
-parameter, ordinary count noise is read as state change, segments are a third as long as
-the truth, and posteriors are both more saturated and less calibrated. Zero inflation is
-free here (one extra parameter per state and mark, no change in fit) and becomes useful
-on data with unmappable or deleted regions, where `zinb` wins the held-out comparison;
-run `compare_algorithms` on your own data before changing the default.
+## 4. What changed between the conditions?
 
-**Speed.** The E-step runs all chromosomes of all samples in one fused, chain-parallel
-forward–backward kernel (numba `prange`); the negative-binomial likelihood is evaluated
-once per distinct (count, size-factor) pair and gathered to bins in a single pass; k-means
-seeding uses a 200,000-bin subsample. `speed_benchmark(ds)` times these on your machine.
-On a 400,000-bin, 6-mark, 8-state problem the per-iteration cost fell from 0.34 s to
-0.19 s on two cores, with the fused E-step scaling with the number of cores and the
-single-threaded path no slower than before. Posteriors are identical to the reference
-implementation to 1e-12 (tested).
+`fit` also compares the first two samples. `figures/state_flow.pdf` shows, for the
+bins in each state in `control`, which state they are in in `treated`:
 
-### 7.3 Which states matter for expression: validation with planted effects
+<img src="../figures/tutorial1/state_flow.png" alt="State flow from control to treated" width="560">
 
-`simulate_genes_and_expression` places genes on the simulated genome and generates
-expression from a *known* linear effect of the promoter's true state fractions: here
-TssA +3, ReprPC −2, TssBiv −1, and zero for the other four states. `state_importance`
-then has a right answer to be checked against:
+Every state maps onto itself except one: the bivalent TSS row splits between bivalent
+and active TSS in `treated`. That is the simulated change.
 
-```python
-from chromstate import simulate_genes_and_expression, state_importance, gene_state_matrix
+`chromstate views` draws the same comparison in other forms. It needs only the segment
+files, and the emission table for one of the plots:
 
-feats, expr, effects = simulate_genes_and_expression(ds, truth, n_genes=800, seed=1)
-seg = cs.fit(ds, n_states=7)
-genes = gene_state_matrix(seg, feats, part="promoter", upstream=1000, downstream=1000)
-genes = genes[genes["sample"] == "control"]
-res = state_importance(genes, expr, groups=feats.table.set_index("gene_id")["chrom"])
-res.table
+```bash
+chromstate views --calls control=fit_out/control_segments.bed \
+                 --calls treated=fit_out/treated_segments.bed \
+                 --emissions fit_out/emissions.tsv -o views_out
 ```
 
-| State | Rank | Permutation importance (Δρ) | 95% CI | Standardised coefficient | 95% CI | Direction | True effect |
-|---|---|---|---|---|---|---|---|
-| TssA | 1 | 0.355 | 0.33–0.39 | +0.92 | 0.86–0.96 | up | +3 |
-| ReprPC | 2 | 0.231 | 0.20–0.27 | −0.53 | −0.58–−0.47 | down | −2 |
-| TssBiv | 3 | 0.190 | 0.16–0.23 | −0.35 | −0.39–−0.30 | down | −1 |
-| Quies, Het, EnhA, Tx | 4–7 | ≤ 0.003 | include 0 | ≤ 0.03 | include 0 | unclear | 0 |
+```text
+[chromstate] 7 states in 7 groups, 200 bp bins; 6,000 bins called in all 2 conditions (1.2 Mb)
+[chromstate] chord: 7.0% of genome bins change group between control and treated
+[chromstate] barcodes: skipped, needs --gtf and --genes
+[chromstate] metagene: skipped, needs --gtf
+[chromstate] promoters: skipped, needs --gtf
+[chromstate] 8 file(s) -> views_out
+```
 
-Out-of-fold Spearman 0.81 on chromosome-grouped folds. The three planted states are
-recovered in the right order, with the right signs and with magnitudes in the planted
-ratio; the four null states are flat and non-significant. The same ranking is obtained
-with `model="gbm"`. One thing this exercise exposed, which is now built into the method:
-a state's **share** cannot be dropped from a composition without the other shares
-giving it away (they sum to one), so naive drop-one importance is identically zero. The
-remaining shares are re-closed before refitting, and the ranking is by permutation
-importance, which has no such problem.
+<img src="../figures/tutorial1/alluvial_genome.png" alt="Alluvial plot from control to treated" width="380">
+<img src="../figures/tutorial1/chord_genome_control_to_treated.png" alt="Chord diagram of the bins that change" width="380">
 
----
+*Left: every bin, by state group, in `control` and `treated`. Right: only the bins that
+change group.*
 
-## 8. How to read these results
+7% of the bins change group, and the only large ribbon is the one from bivalent to
+active TSS: the change that was simulated.
 
-1. **Keeping magnitude is what matters most.**
-   - The binarised model has the lowest bivalency AUPRC of the probabilistic models
-     (0.219), below even the no-model two-track signal (0.674). Bivalency is defined by
-     the relative amount of two marks, which binarisation removes.
-   - The same loss shows in perturbation detection (0.712 versus 0.991).
-2. **The count model is a refinement, not the main gain.** ChromState and the
-   log-Gaussian Segway-like model tie on segmentation and differ only slightly on
-   bivalency and calibration.
-3. **Calibration is better, not perfect.** ChromState has the lowest calibration error,
-   but 78% of its calls exceed a posterior of 0.99 (`(table["confidence"] > 0.99).mean()`).
-   Use `cs.fit_temperature_from_replicates` and `cs.apply_temperature` before reading
-   entropy as plasticity.
-4. **The simulation favours ChromState.** The data come from the model family ChromState
-   fits, so these benchmarks test correctness, not superiority. Real-data evaluation is
-   in [Tutorial 2](https://github.com/helenhuangmath/ChromState/blob/main/docs/tutorials/02_cd8_tcell_application.md).
+## 5. How does ChromState compare with other methods?
 
----
+`chromstate compare` fits other chromatin-state models (a ChromHMM-like binarised
+model, a Segway-like Gaussian model, a Gaussian mixture and k-means) to the same
+simulated bins and scores them all against the truth:
 
-## 9. Statistical model in brief
+```bash
+chromstate compare -o benchmark_out
+```
 
-- **Emissions.** Read counts follow a negative binomial,
-  $Y_{bms} \mid z_{bs}=k \sim \mathrm{NB}(\mu_{km} s_{sm}, r_m)$. The state means
-  $\mu_{km}$ are shared across samples, the size factor $s_{sm}$ is an offset, and the
-  dispersion $r_m$ is estimated per mark.
-- **Fitting.** Parameters are fitted by Baum–Welch with k-means initialisation and
-  adaptive restarts. The posterior over states is the primary output.
-- **Bivalency.** For normalised active and repressive log signal $a$ and $r$:
-  magnitude $= \sqrt{ar}$, balance $= 2\sqrt{ar}/(a+r)$, and score $= 2ar/(a+r)$.
-- **Attribution.** Marks are conditionally independent given the state, so the
-  log-likelihood ratio between two states is an exact sum of per-mark terms.
-- **Calibration.** Temperature scaling, $\gamma^{1/T}$ renormalised, softens
-  over-confident posteriors without changing the hard calls.
+```text
+[chromstate] running benchmark (n_bins=4000) …
 
-Full derivations are in [`docs/readme_details.txt`](https://github.com/helenhuangmath/ChromState/blob/main/docs/readme_details.txt), section 7.
+[chromstate] done -> benchmark_out
+
+=== methods ===
+                   method   ari   ami  matched_accuracy  biv_auprc  biv_auroc  signal_spearman  overconfidence  frac_saturated  mean_entropy  runtime_s                                                           notes  v_measure  n_states_used  accuracy  mean_confidence  brier   ece  signal_pearson  signal_n  biv_baseline_auprc  biv_n_positive
+      ChromState (NB-HMM) 0.990 0.982             0.995      0.998      1.000            0.960           0.000           0.958         0.007       4.27                    counts modelled directly; magnitude retained      0.982            7.0     0.995            0.996  0.008 0.002           0.782   24000.0               0.053            1263
+ChromHMM-like (Bernoulli) 0.773 0.773             0.829      0.239      0.912            0.855           0.087           0.593         0.108       1.57 signal binarised at p<0.0001; 10.6% of bin-marks called present      0.773            7.0     0.833            0.919  0.260 0.087           0.786   24000.0               0.053            1263
+   Segway-like (Gaussian) 0.987 0.977             0.994      0.995      0.999            0.959           0.001           0.959         0.007       2.93                        continuous signal, Gaussian on log scale      0.977            7.0     0.994            0.995  0.010 0.002           0.790   24000.0               0.053            1263
+   GMM (no spatial model) 0.394 0.605             0.625      0.947      0.977            0.833           0.352           0.831         0.032       0.46                bins treated as independent; no domain structure      0.605            7.0     0.625            0.977  0.731 0.352           0.468   24000.0               0.053            1263
+                  k-means 0.875 0.865             0.943      0.837      0.972            0.958           0.057           1.000         0.000       1.76           hard assignment; posterior is one-hot by construction      0.865            7.0     0.943            1.000  0.114 0.057           0.780   24000.0               0.053            1263
+  Naive signal (no model)   NaN   NaN               NaN      0.870      0.973              NaN             NaN             NaN           NaN       0.00             reference point: two tracks, one formula, no states        NaN            NaN       NaN              NaN    NaN   NaN             NaN       NaN               0.053            1263
+
+=== binarization ===
+    mark  frac_present  n_present  min_count_present  max_count_present  fold_range_collapsed  cv_within_present
+ H3K4me3         0.118       2830               16.0              120.0                 7.500              0.455
+ H3K4me1         0.096       2315               18.0              123.0                 6.833              0.395
+ H3K27ac         0.126       3019               18.0              100.0                 5.556              0.381
+H3K36me3         0.111       2675               15.0              128.0                 8.533              0.441
+H3K27me3         0.080       1925               12.0              104.0                 8.667              0.442
+ H3K9me3         0.102       2441               13.0               89.0                 6.846              0.415
+
+=== normalization ===
+      method  estimated_factor  correct_factor  biology_absorbed  true_retention  log2_error  preserves_global_loss
+       depth             0.430           1.207             0.356            0.35      -1.490                  False
+median_ratio             0.429           1.207             0.355            0.35      -1.494                  False
+     spikein             1.207           1.207             1.000            0.35       0.000                   True
+
+=== perturbation ===
+                   method  responder_auprc  responder_auroc  baseline_auprc  n_responders  mean_tv_responder  mean_tv_static
+      ChromState (NB-HMM)            0.985            0.999           0.032           260              0.979           0.013
+ChromHMM-like (Bernoulli)            0.520            0.969           0.032           260              0.888           0.118
+   Segway-like (Gaussian)            0.976            0.999           0.032           260              0.979           0.016
+```
+
+The same tables are saved in `benchmark_out/` (`methods.tsv`, `binarization.tsv`,
+`normalization.tsv`, `perturbation.tsv`). In `methods`, `ari` and `matched_accuracy`
+measure how well the states are recovered, `biv_auprc` how well bivalent bins are found,
+and `ece` how well the probabilities are calibrated (lower is better). The binarised
+ChromHMM-like model recovers the states less well (ARI 0.77 against 0.99) and finds
+bivalent bins much less well (AUPRC 0.24 against 1.00): bivalency is about how much
+H3K4me3 and H3K27me3 a bin carries, and binarising the marks throws the amounts away.
+`perturbation` is the same story for the bins that change between conditions.
+`normalization` shows why a spike-in matters when a treatment removes a mark from the
+whole genome: depth and median-ratio scaling hide that loss, spike-in scaling keeps it.
+
+Data simulated from ChromState's own model favour ChromState, so this is a check that
+the method works, not evidence that it is better. Comparisons on real data are on the
+[benchmarks page](https://helenhuangmath.github.io/ChromState/docs/benchmarks.html).
+
+## Next steps
+
+- [Tutorial 2](https://helenhuangmath.github.io/ChromState/docs/tutorial_cd8.html)
+  runs `chromstate run` on CUT&RUN from CD8 T cells with replicates, including tests
+  for differences between conditions.
+- [Tutorial 4](https://helenhuangmath.github.io/ChromState/docs/tutorial_views.html)
+  covers `chromstate views` in detail.
+- Every command has a reference page under
+  [Commands](https://helenhuangmath.github.io/ChromState/docs/subcommands_index.html).

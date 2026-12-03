@@ -140,14 +140,17 @@ def _oof_predictions(X: np.ndarray, y: np.ndarray, folds, model: str, seed: int,
     Xw = X[:, cols]
     if drop_col is not None and close:
         Xw = Xw / np.maximum(Xw.sum(axis=1, keepdims=True), EPS)
-    for tr, te in folds:
-        est = _make_model(model, seed)
-        est.fit(Xw[tr], y[tr])
-        Xte = Xw[te].copy()
-        if permute_col is not None and rng is not None:
-            j = cols.index(permute_col)
-            Xte[:, j] = rng.permutation(Xte[:, j])
-        pred[te] = est.predict(Xte)
+    from ._threads import model_thread_limit
+
+    with model_thread_limit(*Xw.shape):  # small tables: one OpenMP thread
+        for tr, te in folds:
+            est = _make_model(model, seed)
+            est.fit(Xw[tr], y[tr])
+            Xte = Xw[te].copy()
+            if permute_col is not None and rng is not None:
+                j = cols.index(permute_col)
+                Xte[:, j] = rng.permutation(Xte[:, j])
+            pred[te] = est.predict(Xte)
     return pred
 
 

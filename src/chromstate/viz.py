@@ -39,7 +39,10 @@ Type, size and wording
 Figures follow Nature's artwork guidelines: drawn at final print size (89 mm single
 column, 120 mm one-and-a-half, 183 mm double), Arial at 5-7 pt, every piece of text
 black, lines 0.25-1 pt, white background, and saved as vector PDF with the text kept as
-editable TrueType. Colour is used for data marks only, never for text. Labels spell things out -- states print as "Bivalent transcription start site"
+editable TrueType. Colour is used for data marks only, never for text. The three figures
+a reader meets first (mark levels, browser track, state flow) use 10 pt throughout
+(``FS_DISPLAY``), deliberately above the 7 pt cap, for screens and slides; set it to 7
+for print. The rest keep the graded 5-7 pt scale below. Labels spell things out -- states print as "Bivalent transcription start site"
 rather than ``TssBiv``, axes as "held-out log-likelihood per bin" rather than
 "log-lik/bin" -- because a figure is read by people who do not have the mnemonic table
 in front of them, and often out of the context of the paper that defines it.
@@ -88,13 +91,34 @@ FONT_STACK = [
 # One scale, used by every figure: Nature's 5-7 pt range at final print size. Heatmap
 # cell numbers sit at the 5 pt floor -- they must fit inside a cell and are a redundant
 # readout of the colour rather than the message.
-FS_TITLE = 7.0
-FS_SUBTITLE = 6.0
-FS_LABEL = 6.0
-FS_TICK = 5.5
-FS_LEGEND = 5.5
-FS_ANNOT = 5.5
-FS_CELL = 5.0
+#
+# ``CHROMSTATE_FONT_SCALE`` (read once, when this module is imported) multiplies the whole
+# scale, for figures meant for a web page, a slide or a poster rather than a journal
+# column: 1.5 gives 8-10.5 pt, the proportions of the ``chromstate views`` figures. Figure
+# sizes do not change, so the text simply takes a larger share of the figure.
+def _font_scale() -> float:
+    import os
+
+    raw = os.environ.get("CHROMSTATE_FONT_SCALE", "").strip()
+    if not raw:
+        return 1.0
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ValueError(f"CHROMSTATE_FONT_SCALE must be a number, got {raw!r}") from None
+    if not 0.5 <= value <= 3.0:
+        raise ValueError(f"CHROMSTATE_FONT_SCALE must be between 0.5 and 3, got {value}")
+    return value
+
+
+FONT_SCALE = _font_scale()
+FS_TITLE = 7.0 * FONT_SCALE
+FS_SUBTITLE = 6.0 * FONT_SCALE
+FS_LABEL = 6.0 * FONT_SCALE
+FS_TICK = 5.5 * FONT_SCALE
+FS_LEGEND = 5.5 * FONT_SCALE
+FS_ANNOT = 5.5 * FONT_SCALE
+FS_CELL = 5.0 * FONT_SCALE
 
 MM = 1 / 25.4
 #: Nature figure widths in inches: single column, one-and-a-half column, double column.
@@ -293,56 +317,155 @@ def state_colors(seg: Segmentation, palette: str = DEFAULT_PALETTE) -> List[str]
     raise ValueError(f"Unknown palette {palette!r}; expected 'scirep2025', 'nature', 'roadmap' or 'cvd'")
 
 
+# -- display scale and matrix theme --------------------------------------------
+#
+# The figures a reader meets first -- mark levels, the browser track and the state flow --
+# are set larger than the 5-7 pt print scale: every label, legend entry and tick 10 pt, so
+# they stay legible on a web page or a slide. Numbers printed inside cells sit one step
+# down. Long state names wrap onto two lines beside a matrix so the cells keep their room.
+FS_DISPLAY = 10.0
+FS_DISPLAY_CELL = 8.5
+ROW_LABEL_CHARS = 26
+MATRIX_CELL_MM = 9.0
+
+
+def _wrapped(labels: Sequence[str], width: int = ROW_LABEL_CHARS) -> List[str]:
+    """Row labels longer than ``width`` split into two balanced lines.
+
+    The break goes at the space nearest the middle ("Bivalent transcription / start
+    site"), which keeps both lines short; greedy wrapping would leave one word dangling.
+    """
+    out: List[str] = []
+    for lbl in labels:
+        text = str(lbl)
+        spaces = [i for i, ch in enumerate(text) if ch == " "]
+        if len(text) <= width or not spaces:
+            out.append(text)
+            continue
+        cut = min(spaces, key=lambda i: abs(i - len(text) / 2))
+        out.append(text[:cut] + "\n" + text[cut + 1:])
+    return out
+
+
+def _matrix_figsize(row_labels: Sequence[str], col_labels: Sequence[str],
+                    xlabel: bool = False, ylabel: bool = False,
+                    bar_room_mm: float = 26.0) -> Tuple[float, float]:
+    """Figure size (inches) that gives a matrix 9 mm cells beside its labels and colour bar.
+
+    The size follows the matrix, so two-line row labels always fit their row and a model
+    with more states gets a taller figure, not smaller cells. The width is capped at a
+    double column; beyond that the cells shrink.
+    """
+    char_in = 0.52 * FS_DISPLAY / 72
+    line_in = 1.6 * FS_DISPLAY / 72
+    cell = MATRIX_CELL_MM * MM
+    rows_w = max(len(line) for lbl in _wrapped(row_labels) for line in lbl.split("\n")) * char_in
+    cols_h = max(len(str(c)) for c in col_labels) * char_in * 0.71 + FS_DISPLAY / 72
+    width = rows_w + (line_in if ylabel else 0) + cell * len(col_labels) + bar_room_mm * MM + 0.1
+    height = 1.3 * line_in + cell * len(row_labels) + cols_h + (line_in if xlabel else 0) + 0.1
+    return min(width, WIDTH_DOUBLE), height
+
+
+def _matrix_heatmap(
+    fig: plt.Figure,
+    ax: plt.Axes,
+    values: np.ndarray,
+    row_labels: Sequence[str],
+    col_labels: Sequence[str],
+    colorbar_label: str,
+    cell_text: Optional[np.ndarray] = None,
+    vmax: Optional[float] = 1.0,
+    bar_room_mm: float = 26.0,
+):
+    """Draw a matrix in the publication theme shared by the mark-level and state-flow plots.
+
+    Square cells separated by a hairline of white, a thin black frame, 10 pt labels with
+    the column labels anchored at their tick, and a short colour bar beside the bottom
+    rows with ticks only at the ends and the midpoint. Set the title and axis labels on
+    ``ax`` before calling: the layout is fixed here, leaving ``bar_room_mm`` free on the
+    right for the colour bar, its tick labels and its title. Cells are drawn as vector
+    rectangles rather than an embedded image, so their edges stay sharp at any zoom.
+    """
+    n_rows, n_cols = values.shape
+    im = ax.pcolormesh(np.asarray(values, dtype=float), cmap=SEQ_CMAP, vmin=0, vmax=vmax,
+                       edgecolors=SURFACE, linewidth=0.6)
+    im.autoscale_None()
+    ax.set_aspect("equal")
+    ax.set_xlim(0, n_cols)
+    ax.set_ylim(n_rows, 0)  # first row at the top, as in a table
+    ax.set_xticks(np.arange(n_cols) + 0.5)
+    ax.set_xticklabels(col_labels, rotation=45, ha="right", rotation_mode="anchor",
+                       fontsize=FS_DISPLAY, color=INK)
+    ax.set_yticks(np.arange(n_rows) + 0.5)
+    ax.set_yticklabels(_wrapped(row_labels), fontsize=FS_DISPLAY, color=INK, linespacing=1.0)
+    ax.tick_params(length=0, pad=2.5)
+    ax.set_facecolor(SURFACE)
+    for spine in ax.spines.values():
+        spine.set_visible(True)
+        spine.set_color(AXIS)
+        spine.set_linewidth(0.5)
+
+    if cell_text is not None:
+        for i in range(n_rows):
+            for j in range(n_cols):
+                if cell_text[i][j]:
+                    ax.text(j + 0.5, i + 0.5, cell_text[i][j], ha="center", va="center",
+                            fontsize=FS_DISPLAY_CELL, color=INK)
+
+    fig.tight_layout(rect=(0, 0, 1 - bar_room_mm * MM / fig.get_figwidth(), 1))
+    fig.canvas.draw()  # applies the square aspect, so the axes position below is final
+
+    # The bar is an inset of the matrix axes, so it keeps its place and proportions
+    # whatever the number of states: 3 mm wide, at most 25 mm tall.
+    cell_in = min(ax.get_position().width * fig.get_figwidth() / n_cols,
+                  ax.get_position().height * fig.get_figheight() / n_rows)
+    frac_h = min(1.0, max(0.35, 25 * MM / max(cell_in * n_rows, 1e-6)))
+    frac_w = 3 * MM / max(cell_in * n_cols, 1e-6)
+    cax = ax.inset_axes([1.0 + 0.9 * frac_w, 0.0, frac_w, frac_h])
+    cb = fig.colorbar(im, cax=cax)
+    top = im.get_clim()[1]
+    cb.set_ticks([0, top / 2, top])
+    cb.set_ticklabels([f"{t:g}" for t in (0, top / 2, top)] if top <= 1
+                      else [f"{t:.0f}" for t in (0, top / 2, top)])
+    cb.set_label(colorbar_label, fontsize=FS_DISPLAY, color=INK, labelpad=3)
+    cb.ax.tick_params(colors=INK, labelsize=FS_DISPLAY, length=2, width=0.5, pad=2)
+    cb.outline.set_visible(True)
+    cb.outline.set_edgecolor(AXIS)
+    cb.outline.set_linewidth(0.5)
+    return im, cb
+
+
 # ---------------------------------------------------------------------------
 # ChromHMM-standard figures
 # ---------------------------------------------------------------------------
 
 
-def plot_emission_heatmap(seg: Segmentation, normalize: bool = True, figsize=(WIDTH_SINGLE, 3.0)):
+def plot_emission_heatmap(seg: Segmentation, normalize: bool = True, figsize=None):
     """States x marks emission heat map -- ChromHMM's signature figure.
 
     With ``normalize``, each mark column is scaled to its own maximum, so marks with very
     different antibody efficiency and depth are comparable. The printed cell values stay
     on the original count scale, because that magnitude is the thing ChromState keeps and
     a binarised model throws away.
+
+    Drawn in the display theme: square cells, 10 pt labels, a short colour bar. The saved
+    PDF is cropped to the drawing, so ``figsize`` is the space available, not the result;
+    by default it follows the matrix (9 mm cells).
     """
     E = seg.emission_frame()
+    figsize = figsize or _matrix_figsize(state_labels(E.index), list(E.columns))
     Z = E / E.max(axis=0).replace(0, 1) if normalize else E
 
     fig, ax = plt.subplots(figsize=figsize, facecolor=SURFACE)
-    im = ax.imshow(Z.values, cmap=SEQ_CMAP, aspect="auto", vmin=0, vmax=1 if normalize else None)
-
-    ax.set_xticks(range(len(E.columns)))
-    ax.set_xticklabels(E.columns, rotation=45, ha="right", fontsize=FS_TICK, color=INK2)
-    ax.set_yticks(range(len(E.index)))
-    ax.set_yticklabels(state_labels(E.index), fontsize=FS_TICK, color=INK2)
-    ax.tick_params(length=0)
-    for spine in ax.spines.values():
-        spine.set_visible(False)
-
-    # 2px surface gap between cells.
-    ax.set_xticks(np.arange(-0.5, len(E.columns), 1), minor=True)
-    ax.set_yticks(np.arange(-0.5, len(E.index), 1), minor=True)
-    ax.grid(which="minor", color=SURFACE, linewidth=0.5)
-    ax.tick_params(which="minor", length=0)
-
+    cells = None
     if ANNOTATE_VALUES:
-        for i in range(Z.shape[0]):
-            for j in range(Z.shape[1]):
-                ax.text(
-                    j, i, f"{E.values[i, j]:.0f}",
-                    ha="center", va="center", fontsize=FS_CELL,
-                    color=INK,
-                )
-
-    _title(ax, "Mark levels",
-           "cell colour = fraction of that mark's maximum across states; "
-           "number = mean read count per 200 base-pair bin")
-    cb = fig.colorbar(im, ax=ax, fraction=0.035, pad=0.02)
-    cb.set_label("Fraction of mark maximum" if normalize else "Mean count", fontsize=FS_TICK)
-    cb.ax.tick_params(colors=INK, labelsize=FS_TICK, length=1.5, width=0.4)
-    cb.outline.set_visible(False)
-    fig.tight_layout()
+        cells = [[f"{v:.0f}" for v in row] for row in E.values]
+    ax.set_title("Mark levels", color=INK, fontsize=FS_DISPLAY, loc="left", pad=4)
+    _matrix_heatmap(
+        fig, ax, Z.values, state_labels(E.index), list(E.columns),
+        "Fraction of maximum" if normalize else "Mean count",
+        cell_text=cells, vmax=1 if normalize else None,
+    )
     return fig
 
 
@@ -429,7 +552,7 @@ def plot_segmentation_track(
     end: Optional[int] = None,
     max_bins: int = 600,
     palette: str = DEFAULT_PALETTE,
-    figsize=(WIDTH_DOUBLE, 4.2),
+    figsize=(WIDTH_MID, 4.6),
 ):
     """Genome-browser view: signal, hard segmentation, and posterior composition.
 
@@ -462,53 +585,91 @@ def plot_segmentation_track(
     pos = bins["start"].to_numpy() / 1e3
     colors = state_colors(seg, palette)
 
+    fs = FS_DISPLAY
+    full = state_labels(seg.labels)
     fig, axes = plt.subplots(
         3, 1, figsize=figsize, facecolor=SURFACE, sharex=True,
-        gridspec_kw={"height_ratios": [2.6, 0.42, 1.9], "hspace": 0.18},
+        gridspec_kw={"height_ratios": [2.4, 0.32, 1.7], "hspace": 0.16},
     )
+    # Margins in inches, so 10 pt labels and a legend of any number of rows always fit.
+    w_in, h_in = fig.get_size_inches()
+    left, right = 0.70 / w_in, 1 - 0.12 / w_in
+
+    room_px = (right - left) * w_in * fig.dpi
+    row_in = fs * 1.38 / 72  # one legend row, with its spacing
+
+    def fitted_legend(handles, max_cols, **kwargs):
+        """Legend with the most columns that fit the plot width, and its number of rows."""
+        for n_cols in range(min(len(handles), max_cols), 0, -1):
+            leg = fig.legend(handles=handles, frameon=False, fontsize=fs, ncol=n_cols,
+                             columnspacing=1.4, handletextpad=0.5, borderaxespad=0,
+                             borderpad=0, labelspacing=0.3, **kwargs)
+            if n_cols == 1 or leg.get_window_extent(fig.canvas.get_renderer()).width <= room_px:
+                break
+            leg.remove()
+        for t in leg.get_texts():
+            t.set_color(INK)
+        return leg, int(np.ceil(len(handles) / n_cols))
+
+    # Both legends are placed on the figure and take as many columns as fit: the marks
+    # above the signal panel, the states (spelled out, so wide) along the bottom edge.
+    from matplotlib.lines import Line2D
+
+    mark_handles = [Line2D([], [], color=CVD_PALETTE[j % len(CVD_PALETTE)], linewidth=1.0, label=m)
+                    for j, m in enumerate(ds.marks)]
+    title_in = fs * 1.5 / 72
+    _, mark_rows = fitted_legend(mark_handles, 8, loc="upper left", handlelength=1.3,
+                                 bbox_to_anchor=(left, 1 - (0.03 + title_in) / h_in))
+    top = 1 - (0.03 + title_in + mark_rows * row_in + 0.08) / h_in
+    state_handles = [Patch(facecolor=c, label=lbl) for c, lbl in zip(colors, full)]
+    _, n_rows = fitted_legend(state_handles, 4, loc="lower left", handlelength=1.0,
+                              handleheight=0.8, bbox_to_anchor=(left, 0.05 / h_in))
+    bottom = (fs * 3.4 / 72 + n_rows * row_in + 0.05) / h_in
+    fig.subplots_adjust(left=left, right=right, top=top, bottom=bottom)
 
     ax = axes[0]
-    _style_axes(ax)
+    _style_axes(ax, grid_axis=None)
+    ax.tick_params(labelsize=fs, length=2.5)
     for j, mark in enumerate(ds.marks):
         ax.plot(pos, X[:, j], linewidth=0.75, color=CVD_PALETTE[j % len(CVD_PALETTE)], label=mark)
-    ax.set_ylabel("Normalised signal", fontsize=FS_LABEL)
-    leg = ax.legend(frameon=False, fontsize=FS_LEGEND, ncol=len(ds.marks), loc="lower left",
-                    bbox_to_anchor=(0, 1.01), handlelength=1.4, columnspacing=1.2)
-    for t in leg.get_texts():
-        t.set_color(INK2)
-    # Title goes on the figure, above the mark legend, so the two cannot collide.
-    fig.suptitle(str(sample), color=INK, fontsize=FS_TITLE,
-                 x=0.08, ha="left", y=0.985)
+    ax.set_ylim(bottom=0)
+    ax.margins(x=0)
+    ax.set_ylabel("Normalised signal", fontsize=fs)
+    ax.tick_params(axis="x", length=0)
+    # The sample name sits on the figure, above the mark legend, flush with the axes.
+    fig.text(left, 1 - 0.03 / h_in, str(sample), color=INK, fontsize=fs,
+             ha="left", va="top")
 
     ax = axes[1]
     ax.set_facecolor(SURFACE)
     width = pos[1] - pos[0] if len(pos) > 1 else 0.2
-    ax.bar(pos, np.ones(len(pos)), width=width, color=[colors[s] for s in states], linewidth=0)
+    # One rectangle per run of identical calls, not one per bin: no hairline seams between
+    # neighbouring bins, and a far smaller PDF.
+    edges = np.flatnonzero(np.diff(states)) + 1
+    run_starts = np.concatenate([[0], edges])
+    run_ends = np.concatenate([edges, [len(states)]])
+    for i0, i1 in zip(run_starts, run_ends):
+        ax.broken_barh([(pos[i0], pos[i1 - 1] + width - pos[i0])], (0, 1),
+                       facecolors=colors[states[i0]], linewidth=0)
     ax.set_ylim(0, 1)
     ax.set_yticks([])
-    ax.set_ylabel("State", fontsize=FS_TICK, color=INK2, rotation=0,
-                  ha="right", va="center")
+    ax.set_ylabel("State", fontsize=fs, color=INK, rotation=0, ha="right", va="center",
+                  labelpad=6)
     for spine in ax.spines.values():
         spine.set_visible(False)
     ax.tick_params(length=0)
 
     ax = axes[2]
     _style_axes(ax, grid_axis=None)
-    full = state_labels(seg.labels)
-    ax.stackplot(pos, post.T, colors=colors, labels=full, linewidth=0.4, edgecolor=SURFACE)
+    ax.tick_params(labelsize=fs, length=2.5)
+    ax.stackplot(pos + width / 2, post.T, colors=colors, labels=full, linewidth=0)
     ax.set_ylim(0, 1)
-    ax.set_ylabel("Posterior", fontsize=FS_LABEL)
-    ax.set_xlabel(f"Position on {bins['chrom'].iloc[0]} (kb)", fontsize=FS_LABEL)
-    handles = [Patch(facecolor=c, label=lbl) for c, lbl in zip(colors, full)]
-    # Spelled-out state names are wide, so the legend runs at most three to a row.
-    leg = ax.legend(handles=handles, frameon=False, fontsize=FS_LEGEND, ncol=min(seg.n_states, 3),
-                    loc="upper left", bbox_to_anchor=(0, -0.28), handlelength=1.2)
-    for t in leg.get_texts():
-        t.set_color(INK2)
-
-    # tight_layout cannot handle the borderless state ribbon or the out-of-axes legends;
-    # the margins are set explicitly instead.
-    fig.subplots_adjust(left=0.10, right=0.98, top=0.88, bottom=0.26)
+    ax.set_yticks([0, 0.5, 1])
+    ax.set_yticklabels(["0", "0.5", "1"])
+    ax.set_xlim(pos[0], pos[-1] + width)
+    ax.set_ylabel("Posterior\nprobability", fontsize=fs, linespacing=1.0)
+    ax.set_xlabel(f"Position on {bins['chrom'].iloc[0]} (kb)", fontsize=fs)
+    fig.align_ylabels([axes[0], axes[2]])
     return fig
 
 
@@ -618,40 +779,22 @@ def plot_attribution(importance: pd.DataFrame, figsize=(WIDTH_SINGLE, 3.0)):
     return fig
 
 
-def plot_state_flow(flow: pd.DataFrame, sample_a: str, sample_b: str, figsize=(WIDTH_MID, 3.9)):
-    """Where each state's regions went between two conditions."""
+def plot_state_flow(flow: pd.DataFrame, sample_a: str, sample_b: str, figsize=None):
+    """Where each state's regions went between two conditions.
+
+    Rows are the state in ``sample_a``, columns the state in ``sample_b``. Drawn in the
+    display theme: square cells, 10 pt labels, a short colour bar.
+    """
+    rows, cols = state_labels(flow.index), state_labels(flow.columns)
+    figsize = figsize or _matrix_figsize(rows, cols, xlabel=True, ylabel=True)
     fig, ax = plt.subplots(figsize=figsize, facecolor=SURFACE)
-    im = ax.imshow(flow.values, cmap=SEQ_CMAP, aspect="auto", vmin=0, vmax=1)
-    ax.set_xticks(range(flow.shape[1]))
-    ax.set_xticklabels(state_labels(flow.columns), rotation=45, ha="right",
-                       fontsize=FS_TICK, color=INK2)
-    ax.set_yticks(range(flow.shape[0]))
-    ax.set_yticklabels(state_labels(flow.index), fontsize=FS_TICK, color=INK2)
-    ax.tick_params(length=0)
-    for spine in ax.spines.values():
-        spine.set_visible(False)
-    ax.set_xticks(np.arange(-0.5, flow.shape[1], 1), minor=True)
-    ax.set_yticks(np.arange(-0.5, flow.shape[0], 1), minor=True)
-    ax.grid(which="minor", color=SURFACE, linewidth=0.5)
-    ax.tick_params(which="minor", length=0)
-
-    for i in range(flow.shape[0]):
-        for j in range(flow.shape[1]):
-            v = flow.values[i, j]
-            if ANNOTATE_VALUES and v >= 0.01:
-                ax.text(j, i, f"{v:.2f}", ha="center", va="center", fontsize=FS_CELL,
-                        color=INK)
-
-    ax.set_xlabel(str(sample_b), color=INK2, fontsize=FS_LABEL)
-    ax.set_ylabel(str(sample_a), color=INK2, fontsize=FS_LABEL)
-    _title(ax, "State flow",
-           "probability of the state afterwards given the state before, "
-           "from matched bins and full posterior probabilities")
-    cb = fig.colorbar(im, ax=ax, fraction=0.035, pad=0.02)
-    cb.set_label("Probability", fontsize=FS_TICK)
-    cb.ax.tick_params(colors=INK, labelsize=FS_TICK, length=1.5, width=0.4)
-    cb.outline.set_visible(False)
-    fig.tight_layout()
+    cells = None
+    if ANNOTATE_VALUES:
+        cells = [[f"{v:.2f}" if v >= 0.01 else "" for v in row] for row in flow.values]
+    ax.set_title("State flow", color=INK, fontsize=FS_DISPLAY, loc="left", pad=4)
+    ax.set_xlabel(f"State in {sample_b}", color=INK, fontsize=FS_DISPLAY, labelpad=3)
+    ax.set_ylabel(f"State in {sample_a}", color=INK, fontsize=FS_DISPLAY, labelpad=3)
+    _matrix_heatmap(fig, ax, flow.values, rows, cols, "Probability", cell_text=cells)
     return fig
 
 
@@ -909,7 +1052,8 @@ def plot_model_selection(table: pd.DataFrame, figsize=(WIDTH_MID, 2.2)):
 # ---------------------------------------------------------------------------
 
 
-def _stagger_labels(ax: plt.Axes, points, fontsize: float = FS_ANNOT, step: float = 7.0) -> None:
+def _stagger_labels(ax: plt.Axes, points, fontsize: float = FS_ANNOT,
+                    step: Optional[float] = None) -> None:
     """Annotate ``(x, y, text)`` points without overlap or clipping.
 
     Labels go to the right of points in the left half of the axis and to the left of
@@ -918,6 +1062,7 @@ def _stagger_labels(ax: plt.Axes, points, fontsize: float = FS_ANNOT, step: floa
     """
     if not points:
         return
+    step = fontsize * 1.3 if step is None else step  # one line of the label text
     x0, x1 = ax.get_xlim()
     mid = 0.5 * (x0 + x1)
     pts = sorted(points, key=lambda t: (-t[1], t[0]))
@@ -937,6 +1082,7 @@ def plot_change_volcano(
     fdr: float = 0.05,
     label_top: int = 3,
     figsize=(WIDTH_SINGLE, 2.8),
+    effect: str = "tv_distance",
 ):
     """Effect size against significance for a differential test, with the noise floor.
 
@@ -944,9 +1090,13 @@ def plot_change_volcano(
     line is what replicates of the *same* condition already produce, and the horizontal
     line is the FDR. A point can clear one without the other, and only the top-right
     quadrant is a confident change.
+
+    ``effect`` names the column on the x axis. It must be the statistic the floor was
+    measured on: ``region_tv`` with a region-level floor, ``tv_distance`` (the default)
+    with a bin-level one.
     """
     fig, ax = _new_fig(*figsize)
-    effect = table["tv_distance"].to_numpy(dtype=float)
+    effect = table[effect].to_numpy(dtype=float)
 
     if "qvalue" in table.columns:
         q = table["qvalue"].to_numpy(dtype=float)
@@ -975,9 +1125,10 @@ def plot_change_volcano(
         ax.text(ax.get_xlim()[1], -np.log10(fdr), f"FDR {fdr:g}  ",
                 color=MUTED, fontsize=FS_ANNOT, va="bottom", ha="right")
 
-    if label_top and "name" in table.columns and confident.any():
+    label_col = next((c for c in ("gene_name", "name") if c in table.columns), None)
+    if label_top and label_col is not None and confident.any():
         order = [i for i in np.argsort(-(effect * (y + 1)) * confident)[:label_top] if confident[i]]
-        _stagger_labels(ax, [(effect[i], y[i], str(table["name"].iloc[i])) for i in order])
+        _stagger_labels(ax, [(effect[i], y[i], str(table[label_col].iloc[i])) for i in order])
 
     ax.set_xlabel("Change in state composition", fontsize=FS_LABEL)
     ax.set_ylabel(ylabel, fontsize=FS_LABEL)
@@ -1672,7 +1823,7 @@ def plot_state_importance(
     ax.axvline(0, color=INK, linewidth=0.5)
     ax.set_yticks(y)
     ax.set_yticklabels(state_labels(order), fontsize=FS_TICK)
-    ax.set_xlabel("Held-out R² lost on permutation", fontsize=FS_LABEL)
+    ax.set_xlabel("Held-out R² lost on permutation", fontsize=FS_LABEL, loc="right")
     _title(ax, title, "sign = direction of association; ρ = single-state held-out Spearman")
     fig.tight_layout()
     return fig
@@ -1702,7 +1853,7 @@ def plot_part_ranking(parts: pd.DataFrame, figsize=(WIDTH_SINGLE, 2.4)):
                 ecolor=INK, elinewidth=0.5, capsize=1.5, zorder=4)
     ax.set_yticks(y)
     ax.set_yticklabels(labels, fontsize=FS_TICK)
-    ax.set_xlabel("Spearman, held-out genes", fontsize=FS_LABEL)
+    ax.set_xlabel("Spearman, held-out genes", fontsize=FS_LABEL, loc="right")
     _title(ax, "Gene part", "red = includes the enhancer space; whiskers = 95% bootstrap over genes")
     fig.tight_layout()
     return fig

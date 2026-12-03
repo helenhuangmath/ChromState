@@ -15,9 +15,11 @@ Quick start
 
 from __future__ import annotations
 
-__version__ = "1.0.0"
+from ._version import read_version as _read_version
 
-from . import sc
+__version__ = _read_version()
+
+from . import sc, views
 from .calibrate import (
     apply_temperature,
     fit_temperature,
@@ -133,6 +135,7 @@ __all__ = [
     "quantify_regions",
     "region_state_tests",
     "sc",
+    "views",
     "RegionScheme",
     "RunConfig",
     "ScoreTensor",

@@ -91,7 +91,8 @@ class PredictionResult:
 
         def save(frame, name, index=False):
             path = os.path.join(outdir, name)
-            frame.to_csv(path, sep="\t", index=index)
+            # four significant digits: held-out correlations and R^2 carry no more
+            frame.to_csv(path, sep="\t", index=index, float_format="%.4g")
             files.append(path)
 
         save(self.importance, "state_importance.tsv")
@@ -305,7 +306,7 @@ def plot_representations(scores: pd.DataFrame, figsize=None):
                 ecolor=viz.INK, elinewidth=0.5, capsize=1.5, zorder=4)
     ax.set_yticks(yy)
     ax.set_yticklabels([FAMILY_NAMES.get(str(f), str(f)) for f in tab["family"]], fontsize=viz.FS_TICK)
-    ax.set_xlabel("Spearman, held-out genes", fontsize=viz.FS_LABEL)
+    ax.set_xlabel("Spearman, held-out genes", fontsize=viz.FS_LABEL, loc="right")
     viz._title(ax, "Chromatin representation", "red = ChromState quantitative; grey = hard labels / raw signal")
     fig.tight_layout()
     return fig

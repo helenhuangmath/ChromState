@@ -134,12 +134,25 @@ def _hex_to_rgb(h: str) -> str:
     return ",".join(str(int(h[i : i + 2], 16)) for i in (0, 2, 4))
 
 
+#: Restart defaults. Every default in the package comes from these four numbers.
+#: ``fit()`` (and R ``cs_fit``): at least DEFAULT_RESTARTS EM starts, adaptively up to
+#: DEFAULT_MAX_RESTARTS. The command line (``chromstate fit``/``compare``/``run
+#: --restarts``) and :class:`chromstate.RunConfig` start from CLI_RESTARTS; ``chromstate
+#: fit`` keeps the ``fit()`` cap, ``chromstate run`` / ``RunConfig`` cap at
+#: RUN_MAX_RESTARTS. The command-line values are lower because a run fits once per call
+#: on data the user is usually iterating over; raise ``--restarts`` for a final fit.
+DEFAULT_RESTARTS = 5
+DEFAULT_MAX_RESTARTS = 20
+CLI_RESTARTS = 3
+RUN_MAX_RESTARTS = 12
+
+
 def fit(
     ds: ChromStateDataset,
     n_states: int = 10,
     emission: str = "auto",
-    n_restarts: int = 5,
-    max_restarts: int = 20,
+    n_restarts: int = DEFAULT_RESTARTS,
+    max_restarts: int = DEFAULT_MAX_RESTARTS,
     adaptive_restarts: bool = True,
     n_iter: int = 200,
     tol: float = 1e-4,

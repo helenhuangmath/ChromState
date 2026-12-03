@@ -96,9 +96,13 @@ class DifferentialReport:
         os.makedirs(outdir, exist_ok=True)
         files = []
         if figures and seg is not None:
+            import matplotlib
+
             from . import viz
 
-            figs = self.figures(seg, regions=regions, palette=palette)
+            # several figures per contrast, all written and closed just below
+            with matplotlib.rc_context({"figure.max_open_warning": 0}):
+                figs = self.figures(seg, regions=regions, palette=palette)
             figdir = os.path.join(outdir, f"{prefix}figures")
             if png:
                 os.makedirs(figdir, exist_ok=True)
@@ -132,16 +136,22 @@ class DifferentialReport:
         from . import viz_stats as vs
 
         figs: Dict[str, object] = {}
+        first = next(iter(self.regions.values()))
         if regions is None:
-            first = next(iter(self.regions.values()))
             regions = first[["chrom", "start", "end", "name"]].reset_index(drop=True)
+        elif "name" in regions.columns:
+            # only the regions the report tested (those with enough bins)
+            regions = regions.loc[regions["name"].isin(set(first["name"]))].reset_index(drop=True)
         tested = "qvalue" in self.region_states.columns
         from . import viz
 
         thr = None if self.noise_floor is None else float(self.noise_floor.threshold)
+        region_level = getattr(self.noise_floor, "level", "bin") == "region"
         for contrast, tab in self.regions.items():
             if "qvalue" in tab.columns:
-                figs[f"volcano_{contrast}"] = viz.plot_change_volcano(tab, noise_floor=thr, label_top=3)
+                effect = "region_tv" if region_level and "region_tv" in tab.columns else "tv_distance"
+                figs[f"volcano_{contrast}"] = viz.plot_change_volcano(tab, noise_floor=thr, label_top=3,
+                                                                      effect=effect)
             if tested:
                 try:
                     figs[f"region_state_heatmap_{contrast}"] = vs.plot_region_state_heatmap(
@@ -179,7 +189,8 @@ class DifferentialReport:
 
 def _region_occupancy(seg: Segmentation, sample: str, members: List[np.ndarray]) -> np.ndarray:
     post = seg.posterior[seg.dataset.sample_mask(sample)]
-    return np.stack([post[m].mean(axis=0) for m in members])
+    empty = np.full(post.shape[1], np.nan)  # a region with no bins (e.g. blacklisted)
+    return np.stack([post[m].mean(axis=0) if len(m) else empty for m in members])
 
 
 def region_state_tests(
@@ -280,11 +291,13 @@ def region_noise_floor(
     """The replicate noise floor at *region* level.
 
     :func:`chromstate.dynamics.replicate_noise_floor` is a quantile of the per-bin
-    total-variation distance between replicates. Averaging over a region shrinks that
-    distance, so the bin-level threshold is far too permissive when it is applied to
-    region statistics. This version computes the same quantity on the per-region mean
-    composition of every within-condition replicate pair, and is what the region tests
-    and figures should use.
+    total-variation distance between replicates, which is on a different scale from a
+    region statistic. This version takes the total variation between the per-region
+    *mean* compositions of every within-condition replicate pair, and is what the region
+    tests and figures should use. The returned floor has ``level="region"``, and
+    :func:`chromstate.dynamics.differential_regions` compares it with the matching
+    effect, ``region_tv`` (not with ``tv_distance``, the region mean of per-bin total
+    variation, which is never smaller and would clear the floor too easily).
     """
     ds = seg.dataset
     groups = {c: list(v) for c, v in groups.items() if len(v) >= 2}
@@ -311,7 +324,7 @@ def region_noise_floor(
     note = (f"Region-level noise floor from {len(pairs)} replicate pair(s) over {len(members):,} regions: the "
             f"{int(quantile * 100)}% quantile of region total-variation distance between replicates is "
             f"{threshold:.3f}. Condition differences at or below it are within replicate noise.")
-    return NoiseFloor(threshold, quantile, pooled_arr, pairs, pd.DataFrame(rows), note)
+    return NoiseFloor(threshold, quantile, pooled_arr, pairs, pd.DataFrame(rows), note, level="region")
 
 
 def differential_report(
@@ -375,7 +388,9 @@ def differential_report(
 
     notes = [f"Reference condition: {reference}. {len(regions):,} regions of >= {min_bins} bins."]
     replicated = {c: reps for c, reps in groups.items() if len(reps) >= 2}
-    if noise_floor is None and len(replicated) >= 1:
+    if noise_floor is not None:
+        notes.append(noise_floor.note)
+    elif len(replicated) >= 1:
         try:
             noise_floor = region_noise_floor(seg, replicated, regions, members=members)
             notes.append(noise_floor.note)

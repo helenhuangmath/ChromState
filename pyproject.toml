@@ -37,6 +37,7 @@ bam = ["pysam>=0.19"]
 bigwig = ["pyBigWig>=0.3"]
 anndata = ["anndata>=0.8"]
 fast = ["numba>=0.56"]
+xgboost = ["xgboost>=1.6"]
 dev = ["pytest>=7", "pytest-cov", "ruff", "mypy"]
 docs = ["sphinx>=7", "myst-parser>=2", "sphinx-rtd-theme>=2"]
 all = ["pysam>=0.19", "pyBigWig>=0.3", "anndata>=0.8", "numba>=0.56"]
@@ -62,9 +63,8 @@ include = ["src", "tests", "tools", "docs/source", "docs/tutorials", "docs/*.md"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# src/ so the package is importable without installing it; tools/ for the external-tool
-# comparison harness, which is a repo-local script folder rather than part of the wheel.
-pythonpath = ["src", "tools"]
+# src/ so the package is importable without installing it
+pythonpath = ["src"]
 filterwarnings = ["ignore::DeprecationWarning"]
 
 [tool.ruff]

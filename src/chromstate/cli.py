@@ -7,6 +7,8 @@
     chromstate export-chromhmm --manifest ... --chrom-sizes ... -o binarized/
     chromstate run      --manifest ... --chrom-sizes ... --gtf genes.gtf --mode gene \
                         --resolution 10 --fit-bin-size 200 -k 10 --groups "A=a1,a2;B=b1,b2" -o run/
+    chromstate views    --calls TN=tn_segments.bed --calls TEX=tex_segments.bed --gtf genes.gtf \
+                        --emissions emissions.tsv --genes Tcf7,Tox,Pdcd1 -o views/
 """
 
 from __future__ import annotations
@@ -62,6 +64,18 @@ def _load(args) -> "object":
     return ds
 
 
+def _max_restarts(args) -> int:
+    """``--max-restarts``, never below ``--restarts``; without it, the command's default cap."""
+    from chromstate.model.core import DEFAULT_MAX_RESTARTS
+
+    cap = getattr(args, "max_restarts", None)
+    if cap is None:
+        return DEFAULT_MAX_RESTARTS
+    if cap < 1:
+        raise ValueError("--max-restarts must be at least 1")
+    return max(cap, args.restarts)
+
+
 def cmd_fit(args) -> int:
     import chromstate as cs
     from chromstate import viz
@@ -75,7 +89,8 @@ def cmd_fit(args) -> int:
         print(f"[chromstate] {len(definitions)} defined states ({args.anchor}): "
               f"{', '.join(definitions.states)}", file=sys.stderr)
     seg = cs.fit(ds, n_states=args.n_states, emission=args.emission,
-                 n_restarts=args.restarts, seed=args.seed, verbose=args.verbose,
+                 n_restarts=args.restarts, max_restarts=_max_restarts(args), seed=args.seed,
+                 fit_fraction=args.fit_fraction, verbose=args.verbose,
                  definitions=definitions, anchor=getattr(args, "anchor", "seed"))
     print(f"[chromstate] loglik {seg.loglik:,.1f}  converged={seg.meta['converged']} "
           f"restart spread {seg.meta['restart_spread']:,.1f}", file=sys.stderr)
@@ -106,8 +121,12 @@ def cmd_fit(args) -> int:
             "coverage": viz.plot_state_coverage(seg, palette=args.palette),
             "confidence": viz.plot_confidence(table),
             "track": viz.plot_segmentation_track(seg, palette=args.palette),
-            "attribution": viz.plot_attribution(cs.state_mark_importance(seg)),
         }
+        if "attribution_skipped" in table.attrs:
+            print("[chromstate] mark attribution skipped: this emission has no per-mark "
+                  "log-likelihood", file=sys.stderr)
+        else:
+            figs["attribution"] = viz.plot_attribution(cs.state_mark_importance(seg))
         if "bivalency_score" in table.columns:
             figs["bivalency"] = viz.plot_bivalency(table, sample=ds.samples[0])
         if len(ds.samples) > 1:
@@ -225,8 +244,9 @@ def cmd_run(args) -> int:
         mode=args.mode, resolution=args.resolution, fit_bin_size=args.fit_bin_size,
         n_states=args.n_states, n_fit_states=args.fit_states, scheme=scheme, norm=args.norm,
         emission=args.emission, n_restarts=args.restarts, fit_fraction=args.fit_fraction,
+        **({} if args.max_restarts is None else {"max_restarts": _max_restarts(args)}),
         seed=args.seed, tracks=args.tracks, write_scores=None if not args.no_scores else False,
-        figures=not args.no_figures, palette=args.palette, smooth_bp=args.smooth_bp, verbose=True,
+        figures=not args.no_figures, diff=args.diff, palette=args.palette, smooth_bp=args.smooth_bp, verbose=True,
     )
     features = None
     if args.gtf:
@@ -245,13 +265,29 @@ def cmd_run(args) -> int:
     from chromstate.genome import Genome
 
     genome = Genome.from_file(args.chrom_sizes)
-    n_samples = len({e.sample for e in cs.read_manifest(args.manifest)})
-    n_marks = len({e.mark for e in cs.read_manifest(args.manifest)})
+    entries = cs.read_manifest(args.manifest)
+    manifest_samples = {e.sample for e in entries}
+    n_samples = len(manifest_samples)
+    n_marks = len({e.mark for e in entries})
+    n_conditions = len(parse_groups(args.groups) or manifest_samples)  # before any file is read
+    if args.diff and n_conditions < 2:
+        raise SystemExit(f"--diff needs two or more conditions, found {n_conditions}; "
+                         "add samples or --groups, or drop --diff")
+    if args.diff is False and args.lfc:
+        raise SystemExit("--lfc compares two conditions, so it cannot be used with --no-diff")
+    for cond, reps in (parse_groups(args.groups) or {}).items():
+        for s in reps:
+            if s not in manifest_samples:
+                raise SystemExit(f"--groups: condition {cond!r} names unknown sample {s!r}; "
+                                 f"samples are {sorted(manifest_samples)}")
     span = None
     if features is not None and cfg.mode == "gene":
-        win = scheme.regulatory(features)
-        span = int((win["end"] - win["start"]).sum())
-    est = estimate_memory(sum(genome.sizes.values()), cfg.resolution, n_samples, n_marks,
+        from chromstate.dataset import merged_window_bp
+
+        # overlapping gene windows are tiled once, so they are counted once here too
+        span = merged_window_bp(scheme.regulatory(features), genome.sizes, chroms)
+    genome_bp = sum(size for c, size in genome.sizes.items() if chroms is None or c in chroms)
+    est = estimate_memory(genome_bp, cfg.resolution, n_samples, n_marks,
                           cfg.n_states, mode=cfg.mode, gene_window_bp=span)
     print(f"[chromstate] {est['bins_per_sample']:,.0f} bins per sample at {cfg.resolution} bp; "
           f"in-memory run needs about {est['in_memory_total_gb']:.1f} GB "
@@ -286,10 +322,34 @@ def cmd_run(args) -> int:
     return 0
 
 
+def _expression_per_sample(expression, groups, samples):
+    """Give every chromatin sample the expression column of its condition.
+
+    With ``--groups``, an expression column named after a condition (one RNA profile per
+    condition, for example the mean of the RNA replicates) is used for each sample of that
+    condition. Columns that are already sample names are kept as they are.
+    """
+    cols = {}
+    for name in expression.columns:
+        if name in samples:
+            cols[name] = expression[name]
+        elif name in groups:
+            for s in groups[name]:
+                if s in samples and s not in cols:
+                    cols[s] = expression[name]
+    if not cols:
+        raise ValueError("no expression column is a sample of the gene table or a condition of --groups")
+    out = pd.DataFrame(cols)
+    print(f"[chromstate] expression for {len(cols)} samples", file=sys.stderr)
+    return out
+
+
 def cmd_predict(args) -> int:
     import chromstate as cs
     from chromstate.pipeline import parse_groups, read_expression_matrix, read_lfc
+    from chromstate.regulation import make_model
 
+    make_model(args.model, args.seed)  # an optional dependency that is missing fails here, not after the work
     gene_q = pd.read_csv(args.genes, sep="\t")
     expression = lfc = contrast = None
     groups = parse_groups(args.groups) if args.groups else None
@@ -305,6 +365,8 @@ def cmd_predict(args) -> int:
         contrast = (ga, gb)
     elif args.expression:
         expression = read_expression_matrix(args.expression, log=not args.expression_is_log)
+        if groups is not None:
+            expression = _expression_per_sample(expression, groups, set(gene_q["sample"]))
     else:
         raise SystemExit("give --expression (level task) or --lfc with --contrast (change task)")
     res = cs.predict_expression(gene_q, expression=expression, lfc=lfc, contrast=contrast,
@@ -316,7 +378,49 @@ def cmd_predict(args) -> int:
     return 0
 
 
+def cmd_views(args) -> int:
+    from chromstate import views
+
+    calls = {}
+    for item in args.calls:
+        name, sep, path = item.partition("=")
+        if not sep or not name or not path:
+            raise ValueError(f"--calls takes NAME=FILE, got {item!r}")
+        if name in calls:
+            raise ValueError(f"--calls names the condition {name!r} twice")
+        calls[name] = path
+    figures = views.FIGURES if args.figures == "all" else [f.strip() for f in args.figures.split(",") if f.strip()]
+    figures = [f for f in figures if f not in {s.strip() for s in args.skip.split(",")}]
+    gene_lists = []
+    for item in args.genes or []:
+        if os.path.exists(item):
+            with open(item) as fh:
+                gene_lists.append([ln.split()[0] for ln in fh if ln.strip()])
+        else:
+            gene_lists.append([g.strip() for g in item.split(",") if g.strip()])
+    views.make_views(
+        calls, args.out, reference=args.reference, figures=figures, gtf=args.gtf or args.genes_bed,
+        gene_type=args.gene_type, gene_sets=args.gene_sets, barcode_genes=gene_lists,
+        emissions=args.emissions, state_labels=args.state_labels, state_groups=args.state_groups,
+        exclude_states=[s.strip() for s in args.exclude_states.split(",") if s.strip()],
+        bin_size=args.bin_size, chroms=args.chroms.split(",") if args.chroms else None,
+        promoter_window=args.promoter_window, metagene_window=args.metagene_window,
+        gene_flank=args.gene_flank, barcode_columns=args.barcode_columns,
+        chord_target=args.chord_target, chord_scope=args.chord_scope, font_scale=args.font_scale,
+        formats=[f.strip() for f in args.formats.split(",") if f.strip()], dpi=args.dpi, prefix=args.prefix,
+        log=lambda m: print(f"[chromstate] {m}"),
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
+    from chromstate.model.core import (
+        CLI_RESTARTS,
+        DEFAULT_MAX_RESTARTS,
+        DEFAULT_RESTARTS,
+        RUN_MAX_RESTARTS,
+    )
+
     p = argparse.ArgumentParser(
         prog="chromstate",
         description="Quantitative chromatin state analysis",
@@ -330,12 +434,23 @@ def build_parser() -> argparse.ArgumentParser:
     _add_input_args(f)
     f.add_argument("-k", "--n-states", type=int, default=10)
     f.add_argument("--emission", default="auto", choices=["auto", "nb", "zinb", "poisson", "negative_multinomial", "gaussian", "bernoulli"])
-    f.add_argument("--gtf", help="gene annotation (GTF); writes per-gene state composition")
+    f.add_argument("--gtf", help="gene annotation (GTF); writes per-gene state composition. The "
+                                 "promoter here is TSS +/- 2 kb (chromstate run uses +/- 1 kb, "
+                                 "set by --promoter-upstream/--promoter-downstream)")
     f.add_argument("--expression", help="gene x sample expression table (gene_id + one column per sample); with --gtf, writes per-state importance for expression")
     f.add_argument("--gene-part", default="promoter", choices=["promoter", "body"])
     f.add_argument("--importance-model", default="ridge", choices=["ridge", "gbm"])
     f.add_argument("--no-log-expression", dest="log_expression", action="store_false", help="expression is already on a log scale")
-    f.add_argument("--restarts", type=int, default=3)
+    f.add_argument("--restarts", type=int, default=CLI_RESTARTS,
+                   help=f"minimum EM starts (default {CLI_RESTARTS}; the Python API default is "
+                        f"{DEFAULT_RESTARTS}); restarting continues until the best fit is reached "
+                        f"twice, at most {DEFAULT_MAX_RESTARTS} starts")
+    f.add_argument("--max-restarts", type=int, default=None,
+                   help=f"at most this many EM starts (default {DEFAULT_MAX_RESTARTS}); lower it to "
+                        "bound the run time when restarts keep finding different optima")
+    f.add_argument("--fit-fraction", type=float, default=None,
+                   help="estimate the model on this fraction of the genome (0-1), in blocks, then "
+                        "call states on all of it; a faster fit on large inputs")
     f.add_argument("--seed", type=int, default=0)
     f.add_argument("--states", default=None,
                    help="state definitions file (TSV or 'State: mark+ mark- ...' lines); "
@@ -358,7 +473,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     c = sub.add_parser("compare", help="benchmark ChromState against competing methods")
     c.add_argument("--n-bins", type=int, default=4000)
-    c.add_argument("--restarts", type=int, default=3)
+    c.add_argument("--restarts", type=int, default=CLI_RESTARTS,
+                   help=f"EM starts per method (default {CLI_RESTARTS})")
     c.add_argument("--seed", type=int, default=0)
     c.add_argument("-o", "--out", default="benchmark_out")
     c.set_defaults(func=cmd_compare)
@@ -387,12 +503,20 @@ def build_parser() -> argparse.ArgumentParser:
                    help="fit this many states and collapse to -k (default: fit -k directly)")
     r.add_argument("--gtf", default=None, help="gene annotation (GTF/GFF, gene records)")
     r.add_argument("--genes-bed", default=None, help="gene annotation as BED6")
-    r.add_argument("--promoter-upstream", type=int, default=1000)
-    r.add_argument("--promoter-downstream", type=int, default=1000)
+    r.add_argument("--promoter-upstream", type=int, default=1000,
+                   help="promoter: bp upstream of the TSS (default 1000; chromstate fit --gtf "
+                        "uses 2000)")
+    r.add_argument("--promoter-downstream", type=int, default=1000,
+                   help="promoter: bp downstream of the TSS (default 1000; chromstate fit --gtf "
+                        "uses 2000)")
     r.add_argument("--flank", type=int, default=50_000,
                    help="regulatory window: gene +/- this many bp (default 50000)")
     r.add_argument("--groups", default=None,
                    help='conditions: "A=s1,s2;B=s3,s4" or a sample<TAB>condition file')
+    r.add_argument("--diff", action=argparse.BooleanOptionalAction, default=None,
+                   help="compare the conditions. Default: compare when there are two or more "
+                        "conditions. --no-diff describes every sample on its own and skips the "
+                        "comparison; --diff stops with an error when there is nothing to compare")
     r.add_argument("--expression", default=None,
                    help="genes x samples TSV (gene_id + one column per sample)")
     r.add_argument("--expression-is-log", action="store_true",
@@ -402,9 +526,19 @@ def build_parser() -> argparse.ArgumentParser:
                         "with a log2FoldChange/logFC column) for the expression-change task")
     r.add_argument("--contrast", default=None,
                    help="the two conditions --lfc compares, as 'A,B' (B over A); names from --groups")
-    r.add_argument("--emission", default="auto", choices=["auto", "nb", "gaussian", "bernoulli"])
-    r.add_argument("--restarts", type=int, default=3)
-    r.add_argument("--fit-fraction", type=float, default=None)
+    r.add_argument("--emission", default="auto", choices=["auto", "nb", "gaussian", "bernoulli"],
+                   help="auto: negative binomial for read input, Gaussian for peak or bigWig input. "
+                        "zinb, poisson and negative_multinomial (chromstate fit) are not offered "
+                        "here: they cannot be rescaled to the scoring resolution")
+    r.add_argument("--restarts", type=int, default=CLI_RESTARTS,
+                   help=f"minimum EM starts (default {CLI_RESTARTS}); restarting continues until the "
+                        f"best fit is reached twice, at most {RUN_MAX_RESTARTS} starts")
+    r.add_argument("--max-restarts", type=int, default=None,
+                   help=f"at most this many EM starts (default {RUN_MAX_RESTARTS}); lower it to bound "
+                        "the run time when restarts keep finding different optima")
+    r.add_argument("--fit-fraction", type=float, default=None,
+                   help="fit the model on this fraction of the bins (0-1), then score all of them; "
+                        "a faster fit on large inputs")
     r.add_argument("--seed", type=int, default=0)
     r.add_argument("--stream", action="store_true",
                    help="genome mode: one chromosome in memory at a time, scores to a uint8 tensor on disk")
@@ -420,12 +554,18 @@ def build_parser() -> argparse.ArgumentParser:
     q = sub.add_parser("predict", help="predict expression from per-gene state tables; rank states")
     q.add_argument("--genes", required=True,
                    help="gene_quantification table (genes/gene_quantification.tsv.gz from `chromstate run`)")
-    q.add_argument("--expression", default=None, help="genes x samples TSV for the expression-level task")
+    q.add_argument("--expression", default=None,
+                   help="genes x samples TSV for the expression-level task; with --groups, a column "
+                        "may instead be named after a condition and is then used for each of its samples")
     q.add_argument("--expression-is-log", action="store_true")
     q.add_argument("--lfc", default=None, help="per-gene log2 fold change (or DESeq2/edgeR table)")
     q.add_argument("--contrast", default=None, help="'A,B' (B over A): samples or --groups conditions")
-    q.add_argument("--groups", default=None, help='conditions: "A=s1,s2;B=s3,s4"')
-    q.add_argument("--model", default="hgb", choices=["hgb", "xgboost", "ridge"])
+    q.add_argument("--groups", default=None,
+                   help='conditions: "A=s1,s2;B=s3,s4" or a sample<TAB>condition file; names the '
+                        "--contrast conditions and the condition columns of --expression")
+    q.add_argument("--model", default="hgb", choices=["hgb", "xgboost", "ridge"],
+                   help="hgb: gradient boosting (default); ridge: linear reference; xgboost needs "
+                        "the optional xgboost package (pip install chromstate[xgboost])")
     q.add_argument("--folds", type=int, default=5)
     q.add_argument("--seed", type=int, default=0)
     q.add_argument("--no-parts", action="store_true", help="skip the promoter/enhancer/body ranking")
@@ -433,6 +573,53 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--palette", default="scirep2025", choices=["scirep2025", "nature", "roadmap", "cvd"])
     q.add_argument("-o", "--out", default="chromstate_predict")
     q.set_defaults(func=cmd_predict)
+
+    v = sub.add_parser("views", help="presentation figures comparing state calls between conditions",
+                       description="Seven views of hard state calls compared across conditions: alluvial, "
+                                   "transitions, chord, barcodes, metagene, promoters, fingerprint. "
+                                   "A view whose input is not given is skipped.")
+    v.add_argument("--calls", action="append", required=True, metavar="NAME=FILE",
+                   help="condition name and its dense segmentation BED (<sample>_segments.bed); "
+                        "repeat once per condition, in display order")
+    v.add_argument("--reference", default=None, help="condition the others are compared with (default: the first)")
+    v.add_argument("--figures", default="all",
+                   help="comma-separated views to draw: alluvial, transitions, chord, barcodes, metagene, "
+                        "promoters, fingerprint (default all)")
+    v.add_argument("--skip", default="", help="comma-separated views to leave out")
+    v.add_argument("--gtf", default=None, help="gene annotation (GTF, gene records): promoter and gene views")
+    v.add_argument("--genes-bed", default=None, help="gene annotation as BED6, instead of --gtf")
+    v.add_argument("--gene-type", default="protein_coding",
+                   help="GTF gene_type/gene_biotype to keep; 'all' keeps every gene (default protein_coding)")
+    v.add_argument("--gene-sets", default=None,
+                   help="gene<TAB>set table: one metagene column and one promoter bar group per set")
+    v.add_argument("--genes", action="append", default=None, metavar="G1,G2,...",
+                   help="genes for the barcode view (comma-separated, or a file with one per line); "
+                        "repeat for a further barcode figure")
+    v.add_argument("--emissions", default=None, help="emissions.tsv of the model: the fingerprint view")
+    v.add_argument("--state-labels", default=None,
+                   help="table with a 'label' column, one row per row of --emissions (model/states.tsv): "
+                        "use when the emission rows are not named like the states in the calls")
+    v.add_argument("--state-groups", default=None,
+                   help="TSV with columns state, group and optionally name, color: display order, grouping "
+                        "and names of the states (default: grouped by state family)")
+    v.add_argument("--exclude-states", default="", help="comma-separated state labels to leave out of every view")
+    v.add_argument("--bin-size", type=int, default=None, help="bin width of the calls in bp (default: inferred)")
+    v.add_argument("--chroms", default=None, help="comma-separated chromosomes to use (default all)")
+    v.add_argument("--promoter-window", type=int, default=1000, help="promoter: TSS +/- this many bp (default 1000)")
+    v.add_argument("--metagene-window", type=int, default=10_000,
+                   help="metagene view: TSS +/- this many bp (default 10000)")
+    v.add_argument("--gene-flank", type=float, default=0.15,
+                   help="barcode view: flank each side as a fraction of the gene length (default 0.15)")
+    v.add_argument("--barcode-columns", type=int, default=None, help="columns of the barcode figure (default 1 or 2)")
+    v.add_argument("--chord-target", default=None, help="condition of the chord view (default: the last)")
+    v.add_argument("--chord-scope", default="promoters", choices=["promoters", "genome"],
+                   help="bins counted in the chord view (default promoters; genome without an annotation)")
+    v.add_argument("--font-scale", type=float, default=1.0, help="multiply every type size (default 1.0)")
+    v.add_argument("--formats", default="png,pdf", help="comma-separated file formats (default png,pdf)")
+    v.add_argument("--dpi", type=int, default=300)
+    v.add_argument("--prefix", default="", help="text put before every file name")
+    v.add_argument("-o", "--out", default="chromstate_views")
+    v.set_defaults(func=cmd_views)
 
     return p
 
@@ -448,7 +635,38 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not getattr(args, "command", None):
         parser.print_help()
         return 1
-    return args.func(args)
+    import warnings
+
+    # Print each distinct warning once per command. Some notes (the cross-validation fold
+    # note, for one) are raised on every call of an inner function, and Python's own
+    # once-per-location bookkeeping is reset whenever a library touches the filters.
+    shown = set()
+    show = warnings.showwarning
+
+    def show_once(message, category, filename, lineno, file=None, line=None):
+        key = (category, str(message))
+        if key not in shown:
+            shown.add(key)
+            show(message, category, filename, lineno, file, line)
+
+    warnings.showwarning = show_once
+    try:
+        return args.func(args)
+    except _USER_ERRORS as exc:
+        if os.environ.get("CHROMSTATE_DEBUG"):
+            raise
+        # Bad input or an unsupported combination: one line, not a traceback.
+        # CHROMSTATE_DEBUG=1 shows the full traceback.
+        msg = exc.args[0] if isinstance(exc, KeyError) and exc.args else exc
+        print(f"chromstate: error: {msg}", file=sys.stderr)
+        return 2
+    finally:
+        warnings.showwarning = show
+
+
+#: Exceptions the package raises for bad input, missing files, unsupported option
+#: combinations and missing optional dependencies.
+_USER_ERRORS = (ValueError, KeyError, FileNotFoundError, ImportError, NotImplementedError)
 
 
 if __name__ == "__main__":

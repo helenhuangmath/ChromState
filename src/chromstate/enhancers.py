@@ -869,11 +869,14 @@ def make_importance_model(model: str, monotonic_cst: Sequence[int], n_rows: int,
 
 
 def _predict(model, X: np.ndarray, columns: Sequence[str], chunk: int) -> np.ndarray:
+    from ._threads import model_thread_limit
+
     named = hasattr(model, "feature_names_in_")
     out = np.empty(X.shape[0])
     for lo in range(0, X.shape[0], chunk):
         block = X[lo:lo + chunk]
         if named:
             block = pd.DataFrame(block, columns=list(columns))
-        out[lo:lo + chunk] = np.asarray(model.predict(block), dtype=np.float64).ravel()
+        with model_thread_limit(len(block)):  # small tables: one OpenMP thread
+            out[lo:lo + chunk] = np.asarray(model.predict(block), dtype=np.float64).ravel()
     return out

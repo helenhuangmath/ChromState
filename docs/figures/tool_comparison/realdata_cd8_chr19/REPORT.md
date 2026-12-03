@@ -8,12 +8,12 @@ Dataset: tmp/realbench/cd8_chr19/counts.tsv — 921,474 bin-rows, 4 marks (H3K4m
 
 | method | n_states | bin_coverage | n_segments | mean_segment_kb | states_used | occupancy_entropy | mean_max_posterior | agreement_ari | runtime_s | peak_rss_mb |
 |---|---|---|---|---|---|---|---|---|---|---|
-| ChromState (negative-binomial hidden Markov model) | 15 | 1.000 | 54241.000 | 3.398 | 15.000 | 0.923 | 0.930 | — | 24.916 | — |
-| ChromHMM (real, LearnModel) | 15 | 1.000 | 79070.000 | 2.331 | 15.000 | 0.510 | 0.513 | — | 64.856 | 1526.911 |
-| EpiCSeg (real, negative multinomial hidden Markov model) | 15 | 1.000 | 48360.000 | 3.811 | 15.000 | 0.887 | 0.940 | 0.620 | 51.246 | 827.052 |
-| normR (real, per-mark enrichment; combinatorial patterns) | 16 | 1.000 | 153388.000 | 1.201 | 16.000 | 0.486 | — | 0.221 | 22.009 | 1042.895 |
-| diHMM (real, hierarchical hidden Markov model; nucleosome level) | 15 | 1.000 | 68057.000 | 2.708 | 13.000 | 0.269 | — | 0.054 | 3501.241 | 6548.722 |
-| Segway (real, train + annotate) | 15 | 1.000 | 64001.000 | 2.880 | 15.000 | 0.940 | — | — | 3497.606 | 4666.556 |
+| ChromState (negative-binomial hidden Markov model) | 15 | 1.000 | 54241.000 | 3.398 | 15.000 | 0.923 | 0.930 | — | 18.598 | — |
+| ChromHMM (real, LearnModel) | 15 | 1.000 | 79070.000 | 2.331 | 15.000 | 0.510 | 0.513 | 0.125 | 88.633 | 1550.000 |
+| EpiCSeg (real, negative multinomial hidden Markov model) | 15 | 1.000 | 48360.000 | 3.811 | 15.000 | 0.887 | 0.940 | 0.620 | 67.027 | 827.195 |
+| normR (real, per-mark enrichment; combinatorial patterns) | 16 | 1.000 | 153388.000 | 1.201 | 16.000 | 0.486 | — | 0.221 | 31.377 | 1047.450 |
+| diHMM (real, hierarchical hidden Markov model; nucleosome level) | 15 | 1.000 | 68057.000 | 2.708 | 13.000 | 0.269 | — | 0.054 | 3466.934 | 6553.735 |
+| Segway (real, train + annotate) | 15 | 1.000 | 64001.000 | 2.880 | 15.000 | 0.940 | — | 0.478 | 3563.795 | 3918.881 |
 
 ## Promoter recovery (cross-validated AUPRC)
 

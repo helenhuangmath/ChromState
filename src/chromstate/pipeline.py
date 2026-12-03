@@ -40,13 +40,26 @@ import pandas as pd
 
 from .dataset import ChromStateDataset
 from .features import FeatureSet
+from .model.core import CLI_RESTARTS, RUN_MAX_RESTARTS
 from .regions import RegionScheme
 from .resolution import DEFAULT_FIT_BIN_SIZE, DEFAULT_RESOLUTION
 
 
 @dataclass
 class RunConfig:
-    """Settings of one pipeline run; every default is the one the README names."""
+    """Settings of one pipeline run; the defaults are those of ``chromstate run``.
+
+    ``diff`` switches the comparison between conditions: ``None`` (default) compares
+    whenever there are two or more conditions, ``False`` never compares, so every sample
+    is described on its own, and ``True`` requires two or more conditions.
+
+    Restarts: ``n_restarts`` and ``max_restarts`` default to ``CLI_RESTARTS`` (3) and
+    ``RUN_MAX_RESTARTS`` (12) from :mod:`chromstate.model.core`, lower than the 5 and 20
+    of a direct :func:`chromstate.fit` call. Promoter: ``scheme`` defaults to
+    TSS +/- 1 kb (:class:`chromstate.regions.RegionScheme`), whereas
+    ``FeatureSet.promoters`` / ``gene_state_matrix`` / ``chromstate fit --gtf`` default
+    to TSS +/- 2 kb.
+    """
 
     mode: str = "gene"
     resolution: int = DEFAULT_RESOLUTION
@@ -57,13 +70,14 @@ class RunConfig:
     norm: str = "median_ratio"
     spikein: Optional[dict] = None
     emission: str = "auto"
-    n_restarts: int = 3
-    max_restarts: int = 12
+    n_restarts: int = CLI_RESTARTS
+    max_restarts: int = RUN_MAX_RESTARTS
     fit_fraction: Optional[float] = None
     seed: int = 0
     tracks: bool = False
     write_scores: Optional[bool] = None
     figures: bool = True
+    diff: Optional[bool] = None
     palette: str = "scirep2025"
     score_scale: int = 100
     min_element_score: float = 50.0
@@ -84,6 +98,10 @@ class RunConfig:
     def to_dict(self) -> dict:
         d = asdict(self)
         d["scheme"] = asdict(self.scheme)
+        if self.spikein is not None:
+            # keys are (sample, mark) tuples, which JSON cannot hold
+            d["spikein"] = {"|".join(map(str, k)) if isinstance(k, tuple) else str(k): v
+                            for k, v in self.spikein.items()}
         return d
 
 
@@ -219,6 +237,13 @@ def run_pipeline(
         for s in reps:
             if s not in fine.samples:
                 raise ValueError(f"condition {cond!r} names unknown sample {s!r}; samples are {fine.samples}")
+    if cfg.diff and len(groups) < 2:
+        raise ValueError(f"diff=True needs two or more conditions, got {len(groups)}: {list(groups)}")
+    if cfg.diff is False and lfc is not None:
+        raise ValueError("lfc compares two conditions, so it cannot be used with diff=False")
+    do_diff = len(groups) >= 2 if cfg.diff is None else bool(cfg.diff)
+    if not do_diff:
+        _log(cfg, "comparison between conditions is off; describing each sample on its own")
 
     # 1. pool and normalise ------------------------------------------------
     width = bin_width(fine)
@@ -272,8 +297,15 @@ def run_pipeline(
     summary = state_summary(fine_seg)
     files.append(_save(summary, os.path.join(out, "summary", "state_summary_per_sample.tsv")))
     figs = {}
+
+    def _flush_figures() -> None:
+        # write and close what has been drawn so far, so open figures do not pile up
+        if cfg.figures and figs:
+            files.extend(viz.save_all(figs, os.path.join(out, "figures")))
+            figs.clear()
+
     comparison = None
-    if len(groups) >= 2:
+    if do_diff:
         comparison = compare_conditions(fine_seg, groups)
         files.append(_save(comparison.per_condition, os.path.join(out, "summary", "state_summary_per_condition.tsv")))
         files.append(_save(comparison.differences, os.path.join(out, "summary", "condition_differences.tsv")))
@@ -308,6 +340,8 @@ def run_pipeline(
                     fine_seg, groups, by="class", palette=cfg.palette)
             except ValueError as exc:  # e.g. bins not matched across samples
                 _log(cfg, f"region alluvial skipped: {exc}")
+
+    _flush_figures()
 
     # 5. genes ---------------------------------------------------------------
     gene_table = dominant = elements = importance = parts = contributions = None
@@ -346,7 +380,7 @@ def run_pipeline(
                           f"({int(elements['is_promoter'].sum()):,} at promoters, the rest distal).")
         except ValueError as exc:
             _log(cfg, f"element calling skipped: {exc}")
-        if cfg.figures and len(groups) >= 2:
+        if cfg.figures and do_diff:
             figs["gene_alluvial"] = viz.plot_gene_alluvial(dominant, fine_seg, palette=cfg.palette)
             if "category" in dominant.columns:
                 figs["gene_alluvial_by_class"] = viz.plot_gene_alluvial(dominant, fine_seg, by="class",
@@ -360,14 +394,18 @@ def run_pipeline(
 
         # 5b. differential state at promoters (replicate test) --------------
         reps_ok = [c for c in groups if len(groups[c]) >= 2]
-        if len(groups) >= 2 and len(reps_ok) >= 2:
-            from .dynamics import differential_regions, replicate_noise_floor
+        if do_diff and len(reps_ok) >= 2:
+            from .compare import region_noise_floor
+            from .dynamics import differential_regions
 
             ref_c = comparison.reference if comparison else list(groups)[0]
+            floor = None
             try:
-                floor = replicate_noise_floor(fine_seg, {c: groups[c] for c in reps_ok})
                 prom = cfg.scheme.promoters(features).rename(columns={"name": "gene_name"})
                 prom["name"] = prom["gene_id"]
+                # one region-level floor for both promoter tables, compared with the
+                # matching region-level effect (region_tv)
+                floor = region_noise_floor(fine_seg, {c: groups[c] for c in reps_ok}, prom)
                 for c in groups:
                     if c == ref_c or len(groups[c]) < 2:
                         continue
@@ -378,11 +416,12 @@ def run_pipeline(
                     report.append(f"Differential promoters {ref_c} vs {c}: {diff.note}")
                     if cfg.figures:
                         figs[f"volcano_promoters_{ref_c}_vs_{c}"] = viz.plot_change_volcano(
-                            diff.table, noise_floor=floor.threshold)
+                            diff.table, noise_floor=floor.threshold, effect="region_tv")
                         figs[f"noise_floor_{ref_c}_vs_{c}"] = viz.plot_noise_floor(
-                            floor, diff.table["tv_distance"].to_numpy())
+                            floor, diff.table["region_tv"].to_numpy())
             except ValueError as exc:
                 _log(cfg, f"differential promoters skipped: {exc}")
+            _flush_figures()
             try:
                 from .compare import differential_report
 
@@ -390,7 +429,7 @@ def run_pipeline(
                 prom["name"] = prom["gene_id"]
                 rep_groups = {c: groups[c] for c in groups if len(groups[c]) >= 2 or c == ref_c}
                 dr = differential_report(fine_seg, rep_groups, regions=prom, reference=ref_c, min_bins=1,
-                                         seed=cfg.seed)  # computes a region-level noise floor
+                                         noise_floor=floor, seed=cfg.seed)  # same region-level floor
                 files += dr.write(os.path.join(out, "differential"), prefix="promoter_", seg=fine_seg,
                                   regions=prom, figures=cfg.figures, palette=cfg.palette)
                 report.append("Per-region x per-state tests written to `differential/promoter_region_state_tests.tsv`; "
@@ -398,14 +437,21 @@ def run_pipeline(
             except Exception as exc:
                 _log(cfg, f"differential report skipped: {exc}")
 
+        _flush_figures()
+
         # 6. expression ------------------------------------------------------
         if expression is not None or lfc is not None:
-            from .regulation import rank_states_for_expression
+            from .regulation import align_gene_ids, rank_states_for_expression
 
             expr = None
             if expression is not None:
                 expr = expression.set_index("gene_id") if "gene_id" in expression.columns else expression
                 expr = expr[[c for c in expr.columns if c in fine.samples]]
+                if gene_table is not None:
+                    expr = align_gene_ids(expr, gene_table["gene_id"])
+            if lfc is not None and gene_table is not None:
+                lfc = align_gene_ids(lfc, gene_table["gene_id"])
+                _log(cfg, f"{len(lfc):,} genes of the fold-change table are in the annotation")
             _log(cfg, "ranking states and gene parts for expression …")
             try:
                 if lfc is not None:
@@ -474,8 +520,7 @@ def run_pipeline(
                 except Exception as exc:
                     _log(cfg, f"enhancer ranking skipped: {exc}")
 
-    if cfg.figures and figs:
-        files += viz.save_all(figs, os.path.join(out, "figures"))
+    _flush_figures()
 
     report.append("")
     report.append("## Settings")
@@ -626,7 +671,9 @@ def run_genome_streaming(
     files.append(_save(summary, os.path.join(out, "summary", "state_summary_per_sample.tsv")))
     groups = {k: list(v) for k, v in (groups or {s: [s] for s in tensor.samples}).items()}
     cond = None
-    if len(groups) >= 2:
+    if cfg.diff and len(groups) < 2:
+        raise ValueError(f"diff=True needs two or more conditions, got {len(groups)}: {list(groups)}")
+    if len(groups) >= 2 if cfg.diff is None else cfg.diff:
         from .summary import condition_summary
 
         cond = condition_summary(summary, groups)

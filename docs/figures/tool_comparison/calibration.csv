@@ -1,0 +1,46 @@
+tool,method,confidence,accuracy,n_bins
+chromstate,ChromState,0.36946,0.18408,201
+chromstate,ChromState,0.46117,0.31083,859
+chromstate,ChromState,0.55072,0.42626,2848
+chromstate,ChromState,0.6515,0.51275,2980
+chromstate,ChromState,0.75225,0.57978,3798
+chromstate,ChromState,0.8562,0.67704,6010
+chromstate,ChromState,0.9948,0.94957,183297
+chromhmm_like,ChromHMM-like*,0.27831,0.23684,76
+chromhmm_like,ChromHMM-like*,0.36525,0.30143,1191
+chromhmm_like,ChromHMM-like*,0.46281,0.41877,5060
+chromhmm_like,ChromHMM-like*,0.54737,0.49126,11503
+chromhmm_like,ChromHMM-like*,0.65005,0.53586,11294
+chromhmm_like,ChromHMM-like*,0.75177,0.58778,12013
+chromhmm_like,ChromHMM-like*,0.85469,0.65673,16203
+chromhmm_like,ChromHMM-like*,0.9851,0.9183,142660
+segway_like,Segway-like*,0.37235,0.27381,84
+segway_like,Segway-like*,0.46378,0.35818,550
+segway_like,Segway-like*,0.55064,0.44088,2715
+segway_like,Segway-like*,0.65178,0.50177,2824
+segway_like,Segway-like*,0.75251,0.55748,3523
+segway_like,Segway-like*,0.85586,0.64407,5650
+segway_like,Segway-like*,0.99518,0.93675,184654
+gmm,Gaussian mixture*,0.37009,0.31073,354
+gmm,Gaussian mixture*,0.4621,0.35699,1930
+gmm,Gaussian mixture*,0.54997,0.45258,6569
+gmm,Gaussian mixture*,0.65109,0.52462,7270
+gmm,Gaussian mixture*,0.75233,0.58754,8847
+gmm,Gaussian mixture*,0.85544,0.69604,14413
+gmm,Gaussian mixture*,0.98677,0.87295,160608
+kmeans,k-means*,1,0.84762,200000
+chromhmm,ChromHMM,0.27888,0.23256,86
+chromhmm,ChromHMM,0.36455,0.30501,1318
+chromhmm,ChromHMM,0.46188,0.38451,4879
+chromhmm,ChromHMM,0.54775,0.44536,8510
+chromhmm,ChromHMM,0.65018,0.52841,8590
+chromhmm,ChromHMM,0.75087,0.59449,9075
+chromhmm,ChromHMM,0.85548,0.68483,11816
+chromhmm,ChromHMM,0.98886,0.8917,155726
+epicseg,EpiCSeg,0.3704,0.2,65
+epicseg,EpiCSeg,0.46398,0.35749,414
+epicseg,EpiCSeg,0.55029,0.45965,3346
+epicseg,EpiCSeg,0.6508,0.47931,3697
+epicseg,EpiCSeg,0.75226,0.50463,4534
+epicseg,EpiCSeg,0.85427,0.56507,6877
+epicseg,EpiCSeg,0.99425,0.81407,181066

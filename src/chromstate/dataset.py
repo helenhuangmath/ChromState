@@ -316,6 +316,40 @@ def estimate_memory(
             "streaming_peak_gb": counts / max(n_samples, 1) * 2 + longest}
 
 
+def merged_window_bp(
+    windows: pd.DataFrame, sizes: Optional[Dict[str, int]] = None,
+    chroms: Optional[Sequence[str]] = None,
+) -> int:
+    """Base pairs covered by ``windows`` (``chrom``/``start``/``end``) with overlaps
+    counted once, clipped to the chromosome sizes: what ``BinSet.from_regions`` tiles."""
+    total = 0
+    keep = None if chroms is None else set(map(str, chroms))
+    for chrom, grp in windows.groupby(windows["chrom"].astype(str), sort=False):
+        if keep is not None and chrom not in keep:
+            continue
+        if sizes is not None and chrom not in sizes:
+            continue
+        limit = None if sizes is None else int(sizes[chrom])
+        order = np.argsort(grp["start"].to_numpy(), kind="stable")
+        starts = np.maximum(grp["start"].to_numpy(dtype=np.int64)[order], 0)
+        ends = grp["end"].to_numpy(dtype=np.int64)[order]
+        if limit is not None:
+            ends = np.minimum(ends, limit)
+        cur_s = cur_e = None
+        for s, e in zip(starts, ends):
+            if e <= s:
+                continue
+            if cur_e is None or s > cur_e:
+                if cur_e is not None:
+                    total += cur_e - cur_s
+                cur_s, cur_e = int(s), int(e)
+            else:
+                cur_e = max(cur_e, int(e))
+        if cur_e is not None:
+            total += cur_e - cur_s
+    return int(total)
+
+
 def make_genome_binset(
     sizes: Dict[str, int], bin_size: int = 200, chroms: Optional[Sequence[str]] = None
 ) -> BinSet:

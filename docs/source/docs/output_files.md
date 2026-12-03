@@ -51,7 +51,7 @@ and for each state:
 | File | Content |
 |---|---|
 | `region_state_tests.tsv` | One row per region, state and contrast: difference in share, moderated t, p, FDR |
-| `regions_<A>_vs_<B>.tsv` | One row per region: total change in composition, whether it exceeds the noise floor |
+| `regions_<A>_vs_<B>.tsv` | One row per region: total change in composition (`tv_distance`: mean of per-bin total variation; `region_tv`: total variation of the region-mean composition), whether `region_tv` exceeds the region-level noise floor |
 | `state_summary.tsv` | Per state: number of regions gaining and losing it |
 | `region_state_anova.tsv` | Moderated F-test across three or more conditions |
 | `genome_state_tests.tsv` | Change in each state's genome share with a bootstrap interval |

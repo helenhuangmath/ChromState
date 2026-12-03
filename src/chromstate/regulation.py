@@ -252,6 +252,36 @@ def _feature_columns(table: pd.DataFrame) -> List[str]:
             if c not in skip and not c.endswith("_n_bins") and pd.api.types.is_numeric_dtype(table[c])]
 
 
+def align_gene_ids(values, gene_ids):
+    """Re-key ``values`` (a Series or DataFrame indexed by gene id) to the ids in ``gene_ids``.
+
+    Annotations such as GENCODE carry versioned Ensembl ids (``ENSMUSG00000001750.16``)
+    while DESeq2 or featureCounts tables often do not (``ENSMUSG00000001750``), or the
+    other way round. When the ids match as given, ``values`` is returned unchanged;
+    otherwise the ``.<version>`` suffix is ignored on both sides, and ``values`` comes back
+    indexed by the ids of ``gene_ids``. Ids that become ambiguous without the suffix are
+    dropped.
+    """
+    ids = pd.Index(pd.unique(pd.Series(gene_ids).astype(str)))
+    idx = values.index.astype(str)
+    direct = int(idx.isin(ids).sum())
+    if len(idx) == 0 or direct == len(idx):
+        return values
+
+    def bare(x):
+        return pd.Series(x).str.replace(r"\.\d+$", "", regex=True).to_numpy()
+
+    lookup = pd.Series(ids.to_numpy(), index=bare(ids))
+    lookup = lookup[~lookup.index.duplicated(keep=False)]
+    target = pd.Series(bare(idx)).map(lookup).to_numpy()
+    keep = pd.notna(target)
+    if keep.sum() <= direct:
+        return values
+    out = values.iloc[np.flatnonzero(keep)].copy()
+    out.index = pd.Index(target[keep], name=values.index.name)
+    return out[~out.index.duplicated(keep=False)]
+
+
 def expression_level_task(
     gene_q: pd.DataFrame, expression: pd.DataFrame, samples: Optional[Sequence[str]] = None
 ) -> ExpressionTask:
@@ -264,6 +294,7 @@ def expression_level_task(
     samples = list(samples or [s for s in gene_q["sample"].unique() if s in expression.columns])
     if not samples:
         raise ValueError("no sample is in both the gene table and the expression columns")
+    expression = align_gene_ids(expression, gene_q["gene_id"])
     cols = _feature_columns(gene_q)
     Xs, ys, gs = [], [], []
     for s in samples:
@@ -291,6 +322,7 @@ def expression_change_task(
     whether the starting chromatin conditions how much a gene can move.
     """
     cols = _feature_columns(gene_q)
+    lfc = align_gene_ids(lfc, gene_q["gene_id"])
     a = gene_q.loc[gene_q["sample"].isin(group_a)].groupby("gene_id")[cols].mean()
     b = gene_q.loc[gene_q["sample"].isin(group_b)].groupby("gene_id")[cols].mean()
     genes = a.index.intersection(b.index).intersection(lfc.dropna().index)
@@ -329,7 +361,8 @@ def make_model(model: ModelSpec = "hgb", seed: int = 0):
         try:
             from xgboost import XGBRegressor
         except ImportError as exc:  # pragma: no cover - optional dependency
-            raise ImportError("model='xgboost' needs `pip install xgboost`") from exc
+            raise ImportError("model='xgboost' needs the optional xgboost package: "
+                              "pip install xgboost (or pip install 'chromstate[xgboost]')") from exc
         return XGBRegressor(n_estimators=500, learning_rate=0.05, max_depth=6, subsample=0.8,
                             colsample_bytree=0.8, random_state=seed, n_jobs=0)
     if model == "ridge":
@@ -385,9 +418,13 @@ def cross_validated_predictions(
     n_splits: int = 5, seed: int = 0, keys: Optional[np.ndarray] = None,
 ) -> np.ndarray:
     """Out-of-fold predictions with folds grouped by chromosome (``keys``: see :func:`_folds`)."""
+    from ._threads import model_thread_limit
+
     pred = np.full(len(y), np.nan)
-    for tr, te in _folds(groups, n_splits, keys=keys):
-        pred[te] = make_model(model, seed).fit(X[tr], y[tr]).predict(X[te])
+    folds = _folds(groups, n_splits, keys=keys)
+    with model_thread_limit(*np.shape(X)[:2]):  # small tables: one OpenMP thread
+        for tr, te in folds:
+            pred[te] = make_model(model, seed).fit(X[tr], y[tr]).predict(X[te])
     return pred
 
 
@@ -574,8 +611,10 @@ def state_importance(
         Held-out Spearman rho of a model that sees only that state.
     ``unique_r2`` (with ``unique_lo``/``unique_hi``)
         Fall in held-out R^2 of the full model when the state's columns are permuted
-        jointly across genes, averaged over ``n_perm`` permutations. CI from bootstrapping
-        genes of the held-out squared errors. What only this state carries.
+        jointly across genes: the loss is computed for each of ``n_perm`` permutations
+        and then averaged. CI from bootstrapping genes of the held-out squared errors.
+        What only this state carries. (Up to 1.1.0 the permuted *predictions* were
+        averaged before the loss, which understated this by roughly half.)
     ``direction``
         Spearman rho between the state's promoter occupancy (or its change) and the
         target: positive for states associated with higher expression.
@@ -599,18 +638,24 @@ def state_importance(
     rng = np.random.default_rng(seed)
 
     base_pred = np.full(len(y), np.nan)
-    perm_pred = {s: np.zeros(len(y)) for s in groups_map}
-    for tr, te in folds:
-        m = make_model(model, seed).fit(X[tr], y[tr])
-        base_pred[te] = m.predict(X[te])
-        for s, cols in groups_map.items():
-            ci = [col_idx[c] for c in cols]
-            acc = np.zeros(len(te))
-            for _ in range(n_perm):
-                Xp = X[te].copy()
-                Xp[:, ci] = Xp[rng.permutation(len(te))][:, ci]
-                acc += m.predict(Xp)
-            perm_pred[s][te] = acc / n_perm
+    # per-gene squared error under permutation, averaged over permutations: the loss is
+    # taken per permutation and then averaged (averaging the predictions first would
+    # understate the importance and make it depend on n_perm)
+    perm_se_all = {s: np.zeros(len(y)) for s in groups_map}
+    from ._threads import model_thread_limit
+
+    with model_thread_limit(*X.shape):  # small tables: one OpenMP thread
+        for tr, te in folds:
+            m = make_model(model, seed).fit(X[tr], y[tr])
+            base_pred[te] = m.predict(X[te])
+            for s, cols in groups_map.items():
+                ci = [col_idx[c] for c in cols]
+                acc = np.zeros(len(te))
+                for _ in range(n_perm):
+                    Xp = X[te].copy()
+                    Xp[:, ci] = Xp[rng.permutation(len(te))][:, ci]
+                    acc += (y[te] - m.predict(Xp)) ** 2
+                perm_se_all[s][te] = acc / n_perm
 
     sst = max(np.sum((y - y.mean()) ** 2), EPS)
     base_se = (y - base_pred) ** 2
@@ -618,7 +663,7 @@ def state_importance(
     boot_idx = rng.integers(0, len(y), size=(n_boot, len(y)))
     rows = []
     for s, cols in groups_map.items():
-        perm_se = (y - perm_pred[s]) ** 2
+        perm_se = perm_se_all[s]
         unique = float((perm_se.sum() - base_se.sum()) / sst)
         diff = perm_se - base_se
         boot = np.array([diff[ii].sum() / max(np.sum((y[ii] - y[ii].mean()) ** 2), EPS)

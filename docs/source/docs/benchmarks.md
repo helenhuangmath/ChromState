@@ -1,9 +1,9 @@
 # Benchmarks
 
 ChromState was compared with the published ChromHMM 1.28, EpiCSeg 1.0, normR 1.36,
-diHMM and Segway 3.0.7 software. Every tool was run on the same bins. The harness is in
-`tools/toolbench`, and the figures are drawn by `tools/make_paper_figures.py` from the
-saved result tables.
+diHMM and Segway 3.0.7 software. Every tool was run on the same bins, and the figures are drawn
+from the saved result tables. The harness that runs the external tools is kept apart
+from the package and is not in this repository.
 
 EpiSegMix, epigenome-ssm and chromstaR have not been run yet.
 
@@ -99,12 +99,9 @@ chance.
 
 ![Figure 5, posterior calibration](../_generated/Fig5_f_posterior_calibration.png)
 
-## Reproducing
+## More detail
 
-```bash
-python tools/run_tools.py --help          # run the external tools on a dataset
-python tools/make_paper_figures.py        # redraw the figures from saved tables
-```
-
-Installation notes for the external tools are in `tools/README.md`. More detail on the
-simulated comparison is in `docs/tool_comparison.md` in the repository.
+`chromstate compare` reruns the comparison against reimplementations of the other
+models, with nothing else to install; see [compare](compare.md). More detail on the
+comparison with the published software is in `docs/tool_comparison.md` in the
+repository.

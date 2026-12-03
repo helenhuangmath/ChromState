@@ -103,6 +103,14 @@ model rather than to preprocessing ([Tutorial 1](https://github.com/helenhuangma
 
 See the [installation guide](https://helenhuangmath.github.io/ChromState/docs/INSTALL.html) for pip, conda and the R interface.
 
+The R package `chromstatR` wraps part of the Python package through reticulate: loading
+and normalisation, fitting and choosing the number of states, per-bin quantification,
+bivalency, attribution, state flow and occupancy, bin-level differential state, per-gene
+state composition and state importance, and export to BED and GRanges. The region-level
+tests (`differential_regions`, `differential_report`), the `run` pipeline,
+`predict_expression`, state collapsing, enhancer ranking and the streaming genome mode
+are available from Python and the command line only.
+
 ---
 
 ## 3. Quick start
@@ -333,10 +341,25 @@ Baum–Welch is not convex. ChromState uses multiple restarts seeded by k-means 
 per-mark profile. By default it keeps restarting until the best log-likelihood has been
 reached at least twice (`adaptive_restarts=True`). It records `restart_hits_at_best`,
 `min_state_separation` and a `collapsed` flag, and warns when a fit appears degenerate.
+The number of starts has different defaults by entry point, all defined in
+`chromstate.model.core`:
 
-`emission` defaults to the negative binomial. `zinb` (zero-inflated NB) is available for
+| Entry point | Minimum starts | Cap with adaptive restarts |
+|---|---|---|
+| `cs.fit()` in Python, `cs_fit()` in R | 5 | 20 |
+| `chromstate fit` (`--restarts`) | 3 | 20 |
+| `chromstate run` (`--restarts`), `RunConfig` | 3 | 12 |
+| `chromstate compare` (`--restarts`) | 3 | fixed, no adaptive restarts |
+
+Raise `--restarts` for a final fit.
+
+`emission` defaults to `auto`: the negative binomial for read input (BAM, BED reads)
+and a Gaussian for peak-score or bigWig input. `zinb` (zero-inflated NB) is available for
 data with excess empty bins, `poisson` and `negative_multinomial` (EpiCSeg's model) for
-comparison, and `gaussian` for peak-score input. `chromstate.benchmark.algorithms.compare_algorithms`
+comparison, and `gaussian` for peak-score input. The negative multinomial has no
+per-mark likelihood, so its quantification table has no `llr_<mark>` attribution columns
+and no attribution figure. `chromstate run` accepts `auto`, `nb`, `gaussian` and
+`bernoulli` only: the other count models cannot be rescaled to the scoring resolution. `chromstate.benchmark.algorithms.compare_algorithms`
 scores the count models by held-out likelihood on your data; the default is justified in
 [Tutorial 1 §7.2](https://github.com/helenhuangmath/ChromState/blob/main/docs/tutorials/01_simulation.md).
 
@@ -407,6 +430,12 @@ shortlist = cs.rank_traceable_genes(linked, n=50)
 - **Promoter and gene body are separate readouts.** H3K4me3 marks the transcription
   start site and H3K36me3 spans transcribed bodies; averaging the two produces a value
   without a clear meaning.
+- **Two promoter windows.** `FeatureSet.promoters()`, `gene_state_matrix(part="promoter")`
+  and `chromstate fit --gtf` use TSS ± 2 kb (`upstream=2000, downstream=2000`).
+  `RegionScheme`, `gene_regulatory_quantification` and `chromstate run` use TSS ± 1 kb
+  (`--promoter-upstream/--promoter-downstream`). The same annotation therefore gives
+  different promoter tables from `fit` and `run`; pass `upstream=`/`downstream=` to
+  `gene_state_matrix`, or the two `run` options, to make them equal.
 - **Shared bins are visible.** A bin overlapping two genes is assigned to both by
   default, so double counting is visible; `assign="nearest_tss"` partitions bins
   instead.
@@ -444,18 +473,38 @@ Entropy, bivalency and mean raw signal per mark (`sig_<mark>`) are included as w
 
 - **Two kinds of importance.** `marginal_rho` scores a model that sees one state only.
   `unique_r2` is the held-out R² lost when that state is permuted inside the full
-  model, i.e. what no other state can replace. Redundant states score high on the first
-  and low on the second.
+  model, i.e. what no other state can replace: the loss is computed for each
+  permutation and then averaged. Redundant states score high on the first
+  and low on the second. (Versions up to 1.1.0 averaged the permuted predictions before
+  taking the loss, which reported about half of this value; rankings are comparable,
+  magnitudes are not.)
+- **Two routes, two definitions.** The package has two expression-importance routes
+  with different models and defaults; the word "importance" is a different number in
+  each.
+
+  | | `rank_states_for_expression` / `predict_expression` | `composition_state_importance` |
+  |---|---|---|
+  | Module | `chromstate.regulation`, `chromstate.predict` | `chromstate.importance` |
+  | Command | `chromstate run`, `chromstate predict` | `chromstate fit --gtf --expression` |
+  | Input | per-gene occupancy, intensity and dose for promoter, distal and body | promoter (or body) state composition of one sample |
+  | Model | gradient boosting (`hgb`); `ridge` or `xgboost` on request | ridge; `gbm` on request |
+  | Importance | `unique_r2`: loss of held-out R² under permutation | `perm_importance`: loss of out-of-fold Spearman ρ; `drop_one_importance` |
+  | Permutations | 5 | 20 |
+  | Bootstrap resamples | 500 | 200 |
+  | Promoter window | TSS ± 1 kb | TSS ± 2 kb |
 - **Held-out chromosomes.** Every score uses folds grouped by chromosome. Representations
   (`top_state`, `occupancy`, `quantitative`, `signal`, …) are compared on the same genes
   with paired bootstrap differences.
 - **Models.** Gradient boosting (`model="hgb"`, the default, no extra dependency),
-  `"xgboost"`, `"ridge"` as a linear reference, or any `seed -> estimator` callable.
+  `"xgboost"` (optional package, `pip install "chromstate[xgboost]"`), `"ridge"` as a
+  linear reference, or any `seed -> estimator` callable. Tables with fewer than
+  50,000 rows are fitted with one OpenMP thread, which is faster at that size and
+  avoids stalls on busy nodes; set `CHROMSTATE_MODEL_THREADS` to override (`0` = no
+  limit).
 
 In the CD8 T-cell data, adding intensity and dose raises held-out prediction of
 expression change by 0.020–0.025 Spearman ρ over occupancy-based features, and beats raw
-mark signal on two of three contrasts (tie on the third)
-([results](https://github.com/helenhuangmath/ChromState/blob/main/analysis/scireports2025/RESULTS.md)).
+mark signal on two of three contrasts (tie on the third).
 
 The composition-only API also reports drop-one scores and signed coefficients.
 
@@ -667,8 +716,12 @@ for replicate pairs against condition pairs, and the ANOVA volcano with three or
 conditions. Examples on simulated data with three replicates per condition are in
 [docs/figures/statistics/](https://github.com/helenhuangmath/ChromState/tree/main/docs/figures/statistics/). The noise floor used at region
 level is the quantile of the *region* statistic between replicate pairs
-(`region_noise_floor`), not the per-bin one, which would be far too permissive once bins
-are averaged. Every test needs two or more replicates per condition; with fewer, effect
+(`region_noise_floor`), not the per-bin one, which is on a different scale. Each floor
+is compared with the statistic it was measured on: the region-level floor with
+`region_tv` (total variation between the region-mean compositions of the two groups),
+the per-bin floor of `replicate_noise_floor` with `tv_distance` (the region mean of
+per-bin total variation, which is never smaller than `region_tv`). `chromstate run`
+uses the region-level floor for both promoter tables in `differential/`. Every test needs two or more replicates per condition; with fewer, effect
 sizes are reported and the noise floor is the only evidence.
 
 **Which state predicts expression** (`chromstate.predict`, `chromstate predict`):
@@ -722,8 +775,9 @@ The three worked tutorials are on the documentation site:
 
 ## 7. Comparison with external tools
 
-[Tutorial 1](https://github.com/helenhuangmath/ChromState/blob/main/docs/tutorials/01_simulation.md) compares statistical models on identical input. `tools/` runs the **actual
-software** on ChromState's bins and scores every tool with one metric registry. The
+[Tutorial 1](https://github.com/helenhuangmath/ChromState/blob/main/docs/tutorials/01_simulation.md) compares statistical models on identical input. A separate harness, kept apart from the
+package, runs the **actual software** on ChromState's bins and scores every tool with
+one metric registry. The
 measured comparison, with caveats, is in [docs/tool_comparison.md](https://github.com/helenhuangmath/ChromState/blob/main/docs/tool_comparison.md).
 
 | Tool | Status in `tools/` |
@@ -736,9 +790,9 @@ measured comparison, with caveats, is in [docs/tool_comparison.md](https://githu
 | epigenome-ssm | command template only, disabled |
 
 On simulated data (200,000 bins, 7 true states) ChromState had the highest state recovery
-(adjusted Rand index 0.84 against 0.74 for ChromHMM and 0.72 for EpiCSeg) and the best
-calibrated posteriors. EpiCSeg detected bivalent bins better (AUPRC 0.685 against
-0.634). On the same run, ChromState ranks the bins the simulated perturbation moved best
+(adjusted Rand index 0.84 against 0.74 for ChromHMM and 0.67 for EpiCSeg) and the best
+calibrated posteriors. It also detected bivalent bins best in this run (AUPRC 0.63), but
+EpiCSeg's result varies between runs (0.17 here, 0.69 in an earlier run on macOS). On the same run, ChromState ranks the bins the simulated perturbation moved best
 (responder AUPRC 0.63 against 0.40 for EpiCSeg and 0.21 for ChromHMM; [§2.1b](https://github.com/helenhuangmath/ChromState/blob/main/docs/tool_comparison.md)).
 The simulation draws counts from ChromState's own model family, so it favours
 ChromState; read [§3 of the comparison](https://github.com/helenhuangmath/ChromState/blob/main/docs/tool_comparison.md) before quoting a number.
@@ -749,23 +803,13 @@ on genes and RNA-seq it never saw. Every tool predicts expression *level* from i
 promoter states about as well as the raw marks do (Spearman 0.56-0.61); expression
 *change* between naive and exhausted cells separates them (ChromState 0.36, EpiCSeg
 0.30, binarised tools 0.23, Segway 0.12), and EpiCSeg finds promoters best (AUPRC 0.23;
-ChromState 0.21). `python tools/run_tools.py realdata` draws the eight figures.
+ChromState 0.21).
 
 Each tool's output is mapped back onto the bin grid by coordinate and scored with:
 - **Truth-based metrics** (simulation): adjusted Rand index, matched accuracy,
   bivalency AUPRC, magnitude correlation and calibration.
 - **Truth-free metrics** (real data): segment length and number, coverage, posterior
   decisiveness, pairwise agreement, runtime and memory.
-
-```bash
-bash tools/setup/setup_env.sh                              # conda env with the external tools
-python tools/run_tools.py check                            # which tools can run here
-python tools/run_tools.py run -o compare_out               # simulated data, all metrics
-python tools/run_tools.py run -o out --counts counts.tsv   # real data, truth-free metrics
-python tools/scaling.py                                    # runtime and memory against size
-```
-
-See [`tools/README.md`](https://github.com/helenhuangmath/ChromState/blob/main/tools/README.md) for per-tool setup.
 
 ---
 
@@ -797,8 +841,7 @@ src/chromstate/      Python package
   importance.py      which states matter for expression: permutation, drop-one, coefficients
   benchmark/         reimplemented competing models, algorithm selection, metrics
 R/chromstatR/        R interface (reticulate)
-tools/               harness for running external segmentation software
-analysis/            real-data analyses (scripts and results)
+tools/               scripts that build the tutorial pages
 docs/tutorials/      simulation and CD8 T-cell tutorials
 docs/PLAN.md         development plan, prior art and implementation status
 tests/               unit and ground-truth tests

@@ -1,5 +1,5 @@
 """Tests for the v0.3 layer: state definitions, region quantification, the differential
-report, expression prediction, the perturbation benchmark metric and single-cell transfer."""
+report, expression prediction and single-cell transfer."""
 
 from __future__ import annotations
 
@@ -269,31 +269,6 @@ def test_predict_cli(fitted, tmp_path):
                "--no-figures", "-o", str(tmp_path / "out")])
     assert rc == 0
     assert os.path.exists(tmp_path / "out" / "state_importance.tsv")
-
-
-# -- 4. benchmark: perturbation detection metric --------------------------------
-
-
-def test_perturbation_metric_rewards_posteriors(simulated, fitted):
-    import sys
-
-    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
-    from toolbench.core import ToolRun
-    from toolbench.metrics import METRICS, EvalContext
-
-    ds, truth, seg = fitted
-    run = ToolRun(tool="chromstate", display_name="ChromState", states=seg.states, posterior=seg.posterior,
-                  n_states=seg.n_states)
-    ctx = EvalContext(run=run, ds=ds, truth=truth)
-    m = METRICS["perturbation"]
-    assert m.applicable(ctx)
-    out = m.fn(ctx)
-    assert out["perturb_auprc"] > out["perturb_baseline_auprc"] * 2
-    assert out["perturb_auroc"] > 0.8
-    hard = ToolRun(tool="hard", display_name="hard", states=seg.states, n_states=seg.n_states)
-    out2 = m.fn(EvalContext(run=hard, ds=ds, truth=truth))
-    assert out2["perturb_auroc"] > 0.7
-    assert out2["perturb_auprc"] <= out["perturb_auprc"] + 0.05
 
 
 # -- 5. single cell -------------------------------------------------------------

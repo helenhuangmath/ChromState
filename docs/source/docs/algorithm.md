@@ -27,7 +27,7 @@ Parameters are estimated by Baum-Welch expectation-maximisation.
 
 1. **Start.** Emissions are seeded by k-means on log counts, or from a state definition
    table when `--states` is given.
-2. **Restarts.** EM is run from several random starts (5 by default, up to 20) until the
+2. **Restarts.** EM is run from several random starts (Python `fit()`: 5, up to 20; `chromstate fit`: 3, up to 20; `chromstate run`: 3, up to 12) until the
    best log-likelihood has been reached twice, so a single poor local optimum is not
    reported.
 3. **Speed.** The forward-backward and Viterbi recursions are compiled with Numba when

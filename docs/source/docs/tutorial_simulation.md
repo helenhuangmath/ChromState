@@ -1,3 +1,2 @@
-```{include} ../../tutorials/01_simulation.md
-:relative-images:
+```{include} ../_generated/tutorial_simulation.md
 ```

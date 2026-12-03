@@ -1,9 +1,8 @@
-"""Statistical figures of the differential report and the benchmark PR curves."""
+"""Statistical figures of the differential report."""
 
 from __future__ import annotations
 
 import os
-import sys
 
 import matplotlib
 import numpy as np
@@ -109,18 +108,3 @@ def test_report_write_with_figures(report, tmp_path):
     assert any(n.startswith("replicate_concordance_") for n in names)
     assert "change_ecdf.pdf" in names and "anova_volcano.pdf" in names
     assert "volcano_ctrl_vs_drug.pdf" in names and "state_volcano_ctrl_vs_drug.pdf" in names
-
-
-def test_perturbation_pr_curves(report):
-    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
-    from toolbench.core import ToolRun
-    from toolbench.report import perturbation_scores, plot_perturbation_curves
-
-    ds, truth, seg, _, _ = report
-    soft = ToolRun(tool="chromstate", display_name="ChromState", states=seg.states, posterior=seg.posterior,
-                   n_states=seg.n_states)
-    hard = ToolRun(tool="hard", display_name="hard", states=seg.states, n_states=seg.n_states)
-    score, y = perturbation_scores(soft, ds, truth)
-    assert len(score) == len(y) == int(ds.sample_mask("a1").sum())
-    fig = plot_perturbation_curves([soft, hard], ds, truth)
-    assert len(fig.axes) == 2

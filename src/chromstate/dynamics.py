@@ -401,6 +401,12 @@ class NoiseFloor:
     change score. Any cross-condition effect that does not clear this distribution is not
     a finding, whatever its p-value -- and with few replicates the p-value cannot resolve
     it anyway, so in practice this is the operative threshold.
+
+    ``level`` names the statistic the floor was measured on, so that an effect is only
+    ever compared with a floor of the same kind: ``"bin"`` is the per-bin total variation
+    between two samples (:func:`replicate_noise_floor`), ``"region"`` the total variation
+    between two samples' *region-mean* compositions
+    (:func:`chromstate.compare.region_noise_floor`).
     """
 
     threshold: float
@@ -409,6 +415,7 @@ class NoiseFloor:
     pairs: List[Tuple[str, str]]
     per_condition: pd.DataFrame
     note: str
+    level: str = "bin"
 
     def exceeds(self, effect: np.ndarray) -> np.ndarray:
         """Boolean mask of effects above the floor."""
@@ -654,7 +661,11 @@ def differential_regions(
         exactly the noise the aggregation is there to average out.
     noise_floor
         When given, the effect-size threshold is carried into the result so a region can
-        be required to clear replicate noise *and* the test.
+        be required to clear replicate noise *and* the test. A region-level floor
+        (:func:`chromstate.compare.region_noise_floor`, ``level="region"``) is compared
+        with ``region_tv``, the total variation of the region-mean composition; a
+        bin-level floor (:func:`replicate_noise_floor`) with ``tv_distance``, the region
+        mean of per-bin total variation.
     test
         ``moderated_t`` (default) runs a variance-shrunk t-test per state on logit
         occupancy across replicates. ``permutation`` runs the assumption-free label
@@ -716,12 +727,19 @@ def differential_regions(
                          zip(table["chrom"], table["start"], table["end"])]
     table["n_bins"] = [len(m) for m in members]
     table["tv_distance"] = stat
+    # Total variation between the two groups' region-mean compositions. Never larger than
+    # ``tv_distance`` (the mean of per-bin total variation), and the quantity a
+    # region-level noise floor is measured on.
+    region_tv = 0.5 * np.abs(delta).sum(axis=1)
+    table["region_tv"] = region_tv
     for k, lbl in enumerate(seg.labels):
         table[f"delta_{lbl}"] = delta[:, k]
     table["top_gain"] = [seg.labels[i] for i in np.argmax(delta, axis=1)]
     table["top_loss"] = [seg.labels[i] for i in np.argmin(delta, axis=1)]
     if noise_floor is not None:
-        table["above_noise_floor"] = stat > noise_floor.threshold
+        # compare like with like: a region-level floor against the region-level effect
+        effect = region_tv if getattr(noise_floor, "level", "bin") == "region" else stat
+        table["above_noise_floor"] = effect > noise_floor.threshold
 
     if len(group_a) < 2 or len(group_b) < 2:
         note = (

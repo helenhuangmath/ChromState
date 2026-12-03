@@ -1,5 +1,6 @@
 """Sphinx configuration for the ChromState documentation site."""
 import os
+import re
 import shutil
 import sys
 
@@ -30,7 +31,7 @@ myst_heading_anchors = 3
 autosummary_generate = True
 autodoc_default_options = {"members": True, "undoc-members": False, "show-inheritance": True}
 autodoc_mock_imports = ["pysam", "pyBigWig", "anndata", "numba", "xgboost"]
-exclude_patterns = ["_generated/*.txt"]
+exclude_patterns = ["_generated/*.txt", "_generated/*.md"]
 # Pages that include the repository's own Markdown carry links written for GitHub.
 suppress_warnings = ["myst.xref_missing", "myst.header", "image.not_readable"]
 
@@ -64,6 +65,18 @@ def _generate() -> None:
     for name in sorted(os.listdir(figures)):
         if name.endswith(".png"):
             shutil.copy2(os.path.join(figures, name), os.path.join(out, name))
+    # The tutorials size their figures with <img> tags so that GitHub shows them small too.
+    # Sphinx does not collect the file of a raw <img>, so the tags become image directives,
+    # with the path seen from docs/source/docs, where the pages that include these files are.
+    tutorials = {"01_simulation": "tutorial_simulation", "02_cd8_tcell_application": "tutorial_cd8",
+                 "03_expression_prediction": "tutorial_expression", "04_cd8_state_views": "tutorial_views"}
+    for source, page_name in tutorials.items():
+        with open(os.path.join(ROOT, "docs", "tutorials", f"{source}.md"), encoding="utf-8") as fh:
+            page = fh.read()
+        page = re.sub(r'<img src="\.\./figures/([^"]+)" alt="([^"]*)" width="(\d+)">',
+                      lambda m: f"```{{image}} ../../figures/{m[1]}\n:alt: {m[2]}\n:width: {m[3]}px\n```", page)
+        with open(os.path.join(out, f"{page_name}.md"), "w", encoding="utf-8") as fh:
+            fh.write(page)
 
 
 _generate()
