@@ -318,7 +318,9 @@ def quantify(
     """Run every per-bin quantification and return one tidy table.
 
     Bivalency columns are skipped with a recorded reason when the mark panel lacks the
-    required pair, rather than failing the whole run.
+    required pair, rather than failing the whole run. The attribution columns are skipped
+    the same way (``table.attrs["attribution_skipped"]``) for an emission whose
+    likelihood does not decompose by mark (the negative multinomial).
     """
     ds = seg.dataset
     out = ds.bins[["chrom", "start", "end", "sample"]].copy()
@@ -340,9 +342,14 @@ def quantify(
         out.attrs["bivalency_skipped"] = str(exc)
 
     if include_attribution:
-        attr = attribution(seg)
-        keep = [c for c in attr.columns if c.startswith("llr_")] + ["total_llr", "top_mark"]
-        out = pd.concat([out, attr[keep].reset_index(drop=True)], axis=1)
+        try:
+            attr = attribution(seg)
+        except NotImplementedError as exc:
+            # e.g. the negative multinomial: no per-mark decomposition exists
+            out.attrs["attribution_skipped"] = str(exc)
+        else:
+            keep = [c for c in attr.columns if c.startswith("llr_")] + ["total_llr", "top_mark"]
+            out = pd.concat([out, attr[keep].reset_index(drop=True)], axis=1)
 
     return out
 

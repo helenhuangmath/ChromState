@@ -192,7 +192,7 @@ def test_all_figures_render(demo_seg, tmp_path):
 
 
 def test_figures_follow_nature_style(demo_seg):
-    """All text black and 5-8 pt, and no figure wider than a double journal column."""
+    """All text black and 5-8 pt (the display figures: up to ``FS_DISPLAY``), none wider than a double column."""
     from matplotlib.colors import to_hex
     from matplotlib.text import Text
 
@@ -208,7 +208,7 @@ def test_figures_follow_nature_style(demo_seg):
         for t in fig.findobj(Text):
             if t.get_visible() and t.get_text().strip():
                 assert to_hex(t.get_color()) == "#000000", t.get_text()
-                assert 5.0 <= t.get_fontsize() <= 8.0, (t.get_text(), t.get_fontsize())
+                assert 5.0 <= t.get_fontsize() <= max(8.0, viz.FS_DISPLAY), (t.get_text(), t.get_fontsize())
         plt.close(fig)
 
 

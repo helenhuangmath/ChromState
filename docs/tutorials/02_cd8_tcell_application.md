@@ -1,465 +1,457 @@
-# Tutorial 2 — Application: chromatin states and gene expression in CD8 T-cell differentiation
+<!-- Built by tools/run_tutorial.py from 02_cd8_tcell_application.src.md: every output block below was printed by that run. Edit the source, not this file. -->
 
+# Tutorial 2 — Chromatin states in CD8 T cells, with replicates
 
-Pre-generated [CD8 T-cell example figures](https://github.com/helenhuangmath/ChromState/blob/main/docs/figures/README.md#cd8-t-cell-application) are included for browsing.
+In this tutorial we analyse CUT&RUN data from mouse CD8 T cells in three states:
+naive (TN), memory (TMEM) and exhausted (TEX). Each was profiled for four histone marks
+in four or eight mice. We will:
 
-This tutorial applies ChromState to primary mouse CD8 T cells in three differentiation
-states. It works through each analysis step: building the chromatin state model, linking
-it to RNA-seq, and asking four biological questions.
+1. download the data and describe the samples;
+2. choose the number of chromatin states with `chromstate selectk`;
+3. fit the states, score every gene and test the differences between conditions with
+   `chromstate run`;
+4. read the results: which states exist, how they change, and which promoters change
+   more than the replicates do.
 
-1. Does quantitative chromatin state predict gene expression, and its change between
-   cell states, better than discrete states or raw signal?
-2. Do bivalent promoters in naive cells anticipate later expression?
-3. Which chromatin states matter most, and do marks act additively or in combination?
-4. Do chromatin changes tend to precede or follow transcriptional change?
+[Tutorial 3](https://helenhuangmath.github.io/ChromState/docs/tutorial_expression.html)
+continues from here and links the states to gene expression.
 
-All code is in [`analysis/scireports2025/`](https://github.com/helenhuangmath/ChromState/tree/main/analysis/scireports2025). The figures
-are Nature-style PDFs written to `analysis/scireports2025/out/figures/`.
+**The data.** Huang, Baxter *et al.*, *Scientific Reports* 15, 17359 (2025), GEO
+[GSE285245](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE285245). P14 CD8 T
+cells, naive or 30 days after infection with LCMV Armstrong (memory) or clone 13
+(exhausted). Marks: H3K4me3 and H3K27ac (active promoters and enhancers), H3K27me3
+(Polycomb repression), H3K9me3 (heterochromatin). Genome mm10.
 
----
+**Time and size.** The downloads are 12 GB. To keep the run short we analyse one
+chromosome, chr11, which carries several genes that define these cell states (*Tcf7*,
+*Ccr7*, *Tbx21*, *Havcr2*). Choosing the number of states took between 35 and 100
+minutes on our cluster, depending on the node, and `chromstate run` between 25 and 65;
+both spend most of their time on a single core. Step 3 can be skipped. Remove
+`--chroms chr11` to analyse the whole genome.
 
-## 1. Data
-
-Huang H, Baxter AE, *et al.* Deciphering the role of histone modifications in memory and
-exhausted CD8 T cells. *Scientific Reports* **15**, 17359 (2025).
-GEO: [GSE285245](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE285245) (CUT&RUN),
-[GSE285248](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE285248) (RNA-seq).
-
-| Cell state | Abbreviation | Infection and day | Chromatin (CUT&RUN) | RNA-seq |
-|---|---|---|---|---|
-| Naive P14 CD8 T cells | TN | Uninfected; harvested with each infected group (days 30 and 32) | H3K4me3, H3K27ac, H3K27me3, H3K9me3 | 8 replicates (4 per day) |
-| Memory | TMEM | LCMV Armstrong, day 30 | same | 4 replicates |
-| Exhausted | TEX | LCMV clone 13, day 32 | same | 4 replicates |
-
-Genome: mm10.
-
-**Input used here.** Aligned reads were not available locally, so chromatin input is the
-replicate-pooled, DESeq2-scaled coverage tracks (`pool_<mark>_<condition>.bw`),
-averaged into 200 bp bins and rounded to integers for the negative-binomial model. RNA
-input is the raw featureCounts table. The published 15-state ChromHMM segmentation of the
-same data is used as a baseline. Section 9 explains what pooled input does and does not
-allow.
-
----
-
-## 2. Running the analysis
+## Setup
 
 ```bash
-cd analysis/scireports2025
-export PYTHONPATH=../../src:.
-export CHROMSTATE_SCIREP_DATA=/path/to/CutRun_mm10      # processed-data folder
-
-python s01_bin_tracks.py      # coverage tracks -> 200 bp bins               ~8 min
-python s02_fit_model.py       # choose K, fit joint TN/TMEM/TEX model         ~30 min
-python s03_rna.py             # differential expression (pydeseq2)            ~1 min
-python s04_gene_features.py   # decode genome, summarise every gene           ~6 min
-python s05_predict.py         # expression-prediction benchmark               ~40 min
-python s06_bivalency.py       # bivalency vs published poised promoters       ~1 min
-python s07_figures.py         # Figs 1-3
-python s08_importance.py      # state importance; additive vs combinatorial   ~25 min
-python s09_cross_lag.py       # chromatin-first vs RNA-first test             ~2 min
-python s11_reliability.py     # chromatin/RNA reliability from replicate tracks ~1 min
-python s09_cross_lag.py       # rerun: ordering corrected for measurement error
-python s10_figures_order.py   # Figs 4-5
-python s12_marker_genes.py    # Fig 6
+pip install "chromstate[all] @ git+https://github.com/helenhuangmath/ChromState.git"
 ```
 
-Results with interpretation and Nature-style figure legends are collected in
-[`analysis/scireports2025/RESULTS.md`](https://github.com/helenhuangmath/ChromState/blob/main/analysis/scireports2025/RESULTS.md).
-
-Shared paths and constants are in `common.py`, and the figure style in `nature_style.py`.
-
----
-
-## 3. Building the chromatin state model (steps 1–2, 4; Fig. 1)
-
-### 3.1 Binning
-
-`s01_bin_tracks.py` averages each coverage track over 200 bp bins with
-`chromstate.io.bin_bigwig`, an exact base-weighted mean. The output covers chromosomes
-1–19 and X: 13.2 million bins per cell state × 4 marks.
-
-### 3.2 Choosing the number of states
-
-`s02_fit_model.py` fits candidate models on chromosomes 11, 17 and 19 (4.2 million
-condition × bin rows). It scores each on whole chromosomes held out from fitting:
-
-| K | Held-out log-likelihood per bin |
-|---|---|
-| 6 | −7.108 |
-| 8 | −6.903 |
-| 10 | −6.744 |
-| 12 | −6.675 |
-| 15 | −6.572 |
-
-The rule chooses the smallest K that captures 95% of the held-out gain, which gave
-**K = 15**, the same number of states as the published ChromHMM model. The final model
-is refitted with adaptive restarts. One emission profile is shared by TN, TMEM and TEX,
-so a state means the same thing in every cell state.
-
-### 3.3 Decoding and naming states
-
-`s04_gene_features.py` applies the fitted model to every chromosome and names each
-state from its **fold enrichment**: the state's mean read count for a mark divided by the
-genome-wide average for that mark (occupancy-weighted, TN). "H3K4me3 26×" means the
-state's bins carry 26 times the genome-average H3K4me3. A mark counts as present at
-≥ 1.5× and as strong at ≥ 4×. The figure labels list every mark at ≥ 1.5×.
-
-| State | Enriched marks | Share of genome in TN |
-|---|---|---|
-| Active TSS | H3K4me3 26×, H3K27ac 29× | 1.3% |
-| Bivalent TSS | H3K4me3 14×, H3K27me3 8×, H3K27ac 4× | 0.5% |
-| Flanking TSS | H3K27ac 6.0×, H3K4me3 3.8× | 2.4% |
-| Polycomb repressed (2) | H3K27me3 10×, H3K4me3 2× | 2.8% |
-| Polycomb repressed (1) | H3K27me3 4.2× | 6.6% |
-| Weak heterochromatin (3) | H3K9me3 3.2× | 16.5% |
-| Heterochromatin (high signal) | H3K9me3 19×, H3K27ac 7.8×, H3K4me3 4.9× | 0.1% |
-| Weakly Polycomb repressed | H3K27me3 1.8× | 9.7% |
-| Weak heterochromatin (1) and (2) | H3K9me3 1.5–1.9× | 21.2% |
-| Five background-level states | none ≥ 1.5× | 38.8% |
-
-**Fig. 1** shows the log-scaled emissions, genome occupancy in each cell state, the
-model-selection curve, and TN expression of genes grouped by dominant promoter state.
-Active-TSS promoters carry the most highly expressed genes, and Polycomb promoters the
-least.
-
-### 3.4 Per-gene features
-
-For each of ~54,000 annotated genes in each cell state, step 4 summarises two windows:
-the **promoter** (TSS ± 1 kb) and the **gene body** (TSS + 1 kb to TES). It records:
-- the posterior state composition (15 values per window);
-- state entropy;
-- posterior- and signal-level bivalency;
-- mean log signal per mark;
-- the ChromState state at the TSS;
-- the published ChromHMM state at the TSS and its composition over each window.
-
-All feature families come from the same genes and bins, so later comparisons are
-between representations, not between preprocessing pipelines.
-
----
-
-## 4. Gene expression (step 3)
-
-`s03_rna.py` runs pydeseq2 on the raw counts.
-
-| Contrast | Genes with \|log2FC\| > 1 and padj < 0.05 |
-|---|---|
-| TMEM vs TN | 3,925 |
-| TEX vs TN | 5,405 |
-| TEX vs TMEM | 2,236 |
-| TN day 32 vs TN day 30 (batch reference) | 390 |
-
-TN cells were harvested on two days. The 390 genes that differ between them set a
-practical floor for what counts as a biological change.
-
----
-
-## 5. Question 1 — Does chromatin state predict expression? (step 5; Fig. 2)
-
-**Design.**
-- **Model:** gradient-boosted regression.
-- **Validation:** five-fold cross-validation **grouped by chromosome**, so neighbouring,
-  co-regulated genes never fall on both sides of a split.
-- **Score:** Spearman ρ of out-of-fold predictions, with 95% CIs from 1,000 gene
-  bootstraps.
-
-There are three tasks:
-- **Level:** expression in one cell state from that cell state's chromatin.
-- **Change:** log2 fold change from the change in chromatin between the two cell states.
-- **Prepattern:** later log2 fold change from TN chromatin only.
-
-Each task is run with six feature families:
-
-| Feature family | Content |
-|---|---|
-| Raw signal | Mean log signal per mark, promoter and body |
-| ChromHMM label at TSS | Published 15-state call at the TSS |
-| ChromHMM composition | Fraction of promoter and body in each ChromHMM state |
-| ChromState label at TSS | ChromState Viterbi state at the TSS |
-| **ChromState quantitative** | Posterior composition, entropy and bivalency, promoter and body |
-| ChromState + raw | Both |
-
-**Results** (Spearman ρ; 95% CI half-width about 0.005 for level and 0.015 for change):
-
-| Task | ChromState quantitative | ChromState + raw | Raw signal | ChromHMM composition | ChromHMM label | ChromState label |
-|---|---|---|---|---|---|---|
-| Level, TN | 0.821 | **0.824** | 0.802 | 0.793 | 0.632 | 0.600 |
-| Level, TMEM | 0.810 | **0.815** | 0.792 | 0.789 | 0.611 | 0.598 |
-| Level, TEX | 0.811 | **0.815** | 0.793 | 0.793 | 0.617 | 0.598 |
-| Change, TMEM vs TN | 0.511 | **0.549** | 0.529 | 0.407 | 0.162 | 0.148 |
-| Change, TEX vs TN | 0.553 | **0.581** | 0.542 | 0.442 | 0.179 | 0.157 |
-| Change, TEX vs TMEM | 0.432 | **0.468** | 0.411 | 0.293 | 0.083 | 0.078 |
-
-**Interpretation.**
-- **Quantitative versus discrete.** Quantitative states predict both expression level
-  and expression change far better than discrete state labels (Δρ ≈ +0.2 for level,
-  +0.35 for change). They are also better than the published ChromHMM state composition.
-- **Versus raw signal.** Against raw mark signal, ChromState is better for expression
-  level (Δρ +0.019, CI 0.016–0.022) and for TEX vs TMEM (+0.022). It is comparable for
-  TEX vs TN and slightly lower for TMEM vs TN (−0.018). Combining the two is best for
-  every change task, so state composition carries information that the marks alone do
-  not.
-- **Which mark tracks change.** In single-mark models, change in H3K27ac tracks
-  expression change most closely (ρ ≈ 0.52), followed by H3K27me3 (0.34–0.37) and
-  H3K4me3 (0.30–0.36). H3K9me3 change barely tracks expression change (ρ < 0.09; Fig.
-  2d).
-
-**Prepattern** (later change from TN alone):
-
-| Predictors | TMEM vs TN | TEX vs TN |
-|---|---|---|
-| TN expression only | 0.188 | 0.185 |
-| TN chromatin (ChromState) only | 0.188 | 0.263 |
-| TN expression + TN chromatin (ChromState) | 0.265 | **0.336** |
-
-TN chromatin anticipates later expression change, especially towards exhaustion. It
-adds to what TN expression level already predicts rather than duplicating it.
-
----
-
-## 6. Question 2 — Do bivalent promoters in naive cells anticipate later expression? (step 6; Fig. 3)
-
-The original study called TN promoter classes from peak overlap: bivalent, H3K4me3 only,
-H3K27me3 only, or neither.
-
-**Concordance.** ChromState's continuous bivalency score ranks the peak-called bivalent
-promoters first (AUROC 0.92; Fig. 3a). Both are derived from the same data, so this
-is a consistency check rather than independent validation.
-
-**Anticipation.** The 5,068 expressed genes with bivalent TN promoters were divided into
-quartiles by the balance of H3K4me3 and H3K27me3:
-
-| TN bivalent quartile | Median log2FC, TMEM vs TN | Median log2FC, TEX vs TN | Beyond expression-matched genes, TMEM | Beyond expression-matched genes, TEX |
-|---|---|---|---|---|
-| Q1 (H3K27me3-dominant) | +0.63 | +1.32 | **+0.17** | **+0.45** |
-| Q2 | +0.04 | +0.06 | +0.03 | +0.06 |
-| Q3 | 0.00 | +0.02 | 0.00 | +0.03 |
-| Q4 (H3K4me3-dominant) | −0.01 | +0.01 | 0.00 | +0.03 |
-
-H3K27me3-dominant bivalent promoters in TN are the ones whose genes rise later, most
-strongly in exhaustion (61% rise more than expression-matched controls). The
-**expression-matched** column compares each gene with genome-wide genes of the same TN
-expression level. Lowly expressed genes have the most room to rise, and this correction
-shows that about two thirds of the raw effect is regression to the mean. The remainder
-is a genuine property of the poised promoters. This supports the study's observation
-that promoters poised in TN are later activated in TMEM or TEX.
-
----
-
-## 7. Question 3 — Which states matter, and are marks additive or combinatorial? (step 8; Fig. 5)
-
-### 7.1 State importance
-
-A model of the full state composition is fitted, and each state is then permuted on
-held-out data. The drop in R² is the state's **unique** contribution, the information
-no other state can substitute for.
-
-This analysis is now a package function. `chromstate.state_importance` takes the
-per-gene composition from `gene_state_matrix` and a per-gene expression vector, and
-returns for every state the permutation importance, the drop-one importance with the
-remaining shares re-closed, a signed standardised coefficient (ridge) with bootstrap
-intervals, and a rank; `state_importance_change` does the same for `delta_<state>`
-columns against a log2 fold change, and `compare_representations` scores the quantitative
-composition against hard state fractions, the TSS state and raw signal on the same genes.
-From the command line, `chromstate fit --gtf genes.gtf --expression expr.tsv` writes a
-`state_importance_<sample>.tsv` per sample.
-
-```python
-genes = cs.gene_state_matrix(seg, features, part="promoter")
-chrom = features.table.set_index("gene_id")["chrom"]
-level = cs.composition_state_importance(genes[genes["sample"] == "TN"], log2_tpm["TN"], groups=chrom)
-change = cs.state_importance_change(cs.gene_state_change(genes, ["TN"], ["TEX"]),
-                                    deseq_tex_vs_tn, groups=chrom)
-level.table[["state", "rank", "perm_importance", "perm_lo", "perm_hi", "coef_std", "direction"]]
+```bash
+chromstate --version
 ```
 
-Cross-validation is grouped by chromosome, and the result's `note` states the model,
-the number of genes joined, and that the quantities are associations. The table below was
-produced by the analysis script; its numbers are permutation losses in R².
+```text
+1.1.0
+```
 
-| State | Level (TN) | Change, TMEM vs TN | Change, TEX vs TN |
-|---|---|---|---|
-| Active TSS | **0.347** | **0.416** | **0.415** |
-| Bivalent TSS | 0.022 | 0.077 | 0.091 |
-| Flanking TSS | 0.083 | 0.056 | 0.077 |
-| Polycomb repressed (2) | 0.005 | 0.041 | 0.077 |
-| Weakly Polycomb repressed | 0.002 | 0.040 | 0.041 |
-| Background states (4) and (5) | 0.129, 0.084 | ≤ 0.005 | ≤ 0.004 |
-| H3K9me3 and heterochromatin states | ≤ 0.002 | ≤ 0.005 | ≤ 0.004 |
+## 1. Download the data
 
-- **One dominant state.** The active-TSS state carries most of the information in
-  every task.
-- **Change depends on poised and repressed states.** Predicting *change* relies
-  additionally on bivalent and Polycomb promoters, the poised compartments from which
-  genes are activated or silenced.
-- **Level uses background states.** Expression *level* also draws on two
-  background-level states, which separate lowly expressed from silent genes.
-- **H3K9me3 adds nothing unique.**
+GEO has a coverage track (bigWig) for every sample. The table
+[`cd8_replicate_bigwigs.tsv`](https://github.com/helenhuangmath/ChromState/blob/main/docs/tutorials/data/cd8_replicate_bigwigs.tsv)
+lists the 64 tracks we use: 16 samples × 4 marks, with the name we give each sample and
+the GEO address of the file.
 
-### 7.2 Additive versus combinatorial
+```bash
+wget -q -nc https://raw.githubusercontent.com/helenhuangmath/ChromState/main/docs/tutorials/data/cd8_replicate_bigwigs.tsv
+head -5 cd8_replicate_bigwigs.tsv | cut -f1-3
+```
 
-Models on the four marks (promoter and body) are compared under three conditions:
-- marks combined only **additively** (interactions forbidden);
-- with interactions allowed **within one pair** of marks;
-- with **all interactions** allowed.
+```text
+sample	mark	file
+TN_d30_r1	H3K4me3	bigwig/GSM8699095_Naive_P14_Day30_H3K4me3_Rep1_S1.scale.bw
+TN_d30_r1	H3K27ac	bigwig/GSM8699079_Naive_P14_Day30_H3K27ac_Rep1_S1.scale.bw
+TN_d30_r1	H3K27me3	bigwig/GSM8699114_Naive_P14_Day30_H3K27me3_Rep1_S5.scale.bw
+TN_d30_r1	H3K9me3	bigwig/GSM8699127_Naive_P14_Day30_H3K9me3_Rep1_S1.scale.bw
+```
 
-ChromState states encode combinations by construction.
+Download the tracks, the chromosome sizes, the gene annotation and the ENCODE blacklist
+of mm10 (regions with artefactual signal in every experiment):
 
-| Model | Level (TN) | Change, TMEM vs TN | Change, TEX vs TN |
-|---|---|---|---|
-| H3K27ac alone | 0.738 | 0.509 | 0.521 |
-| All marks, additive | 0.782 | 0.512 | 0.519 |
-| All marks, interacting | 0.802 | 0.529 | 0.542 |
-| ChromState states | **0.815** | 0.505 | **0.548** |
+```bash
+mkdir -p bigwig
+tail -n +2 cd8_replicate_bigwigs.tsv | cut -f4 | wget -q -nc -P bigwig -i -
+ls bigwig | wc -l
+wget -q -nc https://hgdownload.soe.ucsc.edu/goldenPath/mm10/bigZips/mm10.chrom.sizes
+wget -q -nc https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_mouse/release_M25/gencode.vM25.annotation.gtf.gz
+wget -q -nc https://github.com/Boyle-Lab/Blacklist/raw/master/lists/mm10-blacklist.v2.bed.gz
+ls -lh mm10.chrom.sizes gencode.vM25.annotation.gtf.gz mm10-blacklist.v2.bed.gz | awk '{print $5, $9}'
+```
 
-| Gain over additive (Δρ, 95% CI) | Level (TN) | TMEM vs TN | TEX vs TN |
-|---|---|---|---|
-| H3K4me3 × H3K27me3 | **+0.014** (0.012–0.016) | **+0.010** (0.004–0.016) | +0.004 (−0.001–0.009) |
-| H3K27ac × H3K27me3 | +0.012 (0.010–0.014) | −0.001 (−0.007–0.005) | **+0.014** (0.008–0.021) |
-| H3K4me3 × H3K27ac | +0.009 | +0.008 | +0.007 |
-| All interactions | +0.019 | +0.016 | +0.023 |
-| ChromState states | +0.033 | −0.008 (n.s.) | +0.030 |
+```text
+64
+28M gencode.vM25.annotation.gtf.gz
+30K mm10-blacklist.v2.bed.gz
+1.4K mm10.chrom.sizes
+```
 
-Chromatin acts on expression **mostly additively**, with a modest but significant
-combinatorial component. The informative combinations are those that define poised
-chromatin:
-- **H3K4me3 × H3K27me3**, the bivalent configuration, which matters most for expression
-  level and for TN → TMEM;
-- **H3K27ac × H3K27me3**, the active-versus-Polycomb balance, which matters most for
-  TN → TEX.
+## 2. Describe the samples
 
----
+ChromState reads a sample table with one line per sample and mark: sample name, mark,
+file. These are the first three columns of the download table:
 
-## 8. Question 4 — Does chromatin change precede or follow transcription? (step 9; Fig. 4)
+```bash
+tail -n +2 cd8_replicate_bigwigs.tsv | cut -f1-3 > samples.txt
+wc -l samples.txt
+head -4 samples.txt
+```
 
-TN cells are the precursors of TMEM and TEX, so TN → later is a real step in
-differentiation. For each mark or state *V*, all variables are rank-normalised and two
-regressions are fitted across 12,287 expressed genes:
+```text
+64 samples.txt
+TN_d30_r1	H3K4me3	bigwig/GSM8699095_Naive_P14_Day30_H3K4me3_Rep1_S1.scale.bw
+TN_d30_r1	H3K27ac	bigwig/GSM8699079_Naive_P14_Day30_H3K27ac_Rep1_S1.scale.bw
+TN_d30_r1	H3K27me3	bigwig/GSM8699114_Naive_P14_Day30_H3K27me3_Rep1_S5.scale.bw
+TN_d30_r1	H3K9me3	bigwig/GSM8699127_Naive_P14_Day30_H3K9me3_Rep1_S1.scale.bw
+```
 
-- **chromatin → RNA:** RNA_later ~ RNA_TN + **β**·V_TN. Does TN chromatin predict later
-  expression beyond TN expression?
-- **RNA → chromatin:** V_later ~ V_TN + **γ**·RNA_TN. Does TN expression predict later
-  chromatin beyond TN chromatin?
+The naive cells were harvested twice, with each infected group (days 30 and 32), so TN
+has eight samples and TMEM and TEX four each. A second table says which condition each
+sample belongs to:
 
-The asymmetry |β| − |γ| (x-axis of Fig. 4) indicates which way the relationship leans:
-- above 0: chromatin leads;
-- below 0: RNA leads;
-- a call is made only if the 95% bootstrap CI excludes 0.
+```bash
+cut -f1 samples.txt | uniq | awk '{c = $1; sub(/_.*/, "", c); print $1 "\t" c}' > groups.tsv
+cut -f2 groups.tsv | sort | uniq -c
+```
 
-For a ChromState state (Fig. 4b), *V* is the fraction of the promoter (TSS ± 1 kb)
-occupied by that state.
+```text
+      4 TEX
+      4 TMEM
+      8 TN
+```
 
-**Correcting for measurement error.** A noisy predictor attenuates its own slope and
-leaves the other predictor to absorb what it failed to control for. With correlated
-predictors this bias can go either way. Step 11 therefore measures reliability from the
-per-replicate tracks available locally: the mean correlation between single replicates,
-converted to the reliability of the pooled track by the Spearman–Brown formula.
+## 3. Choose the number of states
 
-| Signal | Single replicate r | Pooled-track reliability |
-|---|---|---|
-| RNA (TN, 8 replicates) | 0.995 | 0.999 |
-| H3K4me3 (TN) | 0.956 | 0.994 |
-| H3K27ac (TN) | 0.949 | 0.993 |
-| H3K27me3 (TEX; proxy) | 0.766 | 0.929 |
-| H3K9me3 (TMEM, 2 replicates; proxy) | 0.340 | 0.673 |
+`chromstate selectk` fits several numbers of states on part of the data and scores each
+on the rest:
 
-The regressions are then refitted as errors-in-variables regressions: the error variance
-(1 − reliability) is removed from the predictor covariance before solving. States use
-the reliability of their least reliable enriched mark. In Fig. 4, filled symbols are
-corrected and open symbols (background states) are uncorrected.
+```bash
+chromstate selectk --manifest samples.txt --chrom-sizes mm10.chrom.sizes --chroms chr11 \
+                   --blacklist mm10-blacklist.v2.bed.gz \
+                   --candidates 6,8,10,12 -o selectk_out
+```
 
-**Results after correction:**
+```text
+[chromstate] 64 input files, 610,413 bins
+[chromstate] matrix 9,259,808 x 4 (16 samples)
+[chromstate] WARNING: median_ratio normalisation assumes no global change in mark abundance between samples. If this experiment involves a perturbation expected to change a mark genome-wide (EZH2i, DNMTi, LSD1i), use spike-in normalisation instead -- otherwise the global effect will be normalised away.
 
-| Leans chromatin first | Leans RNA first | No clear order |
-|---|---|---|
-| Active-TSS and flanking-TSS promoter states (TEX); H3K27ac in the gene body (TMEM, TEX) | H3K4me3 promoter and gene body (TMEM); H3K9me3 promoter (TMEM, TEX) and gene body (TEX); Polycomb promoter states (TMEM) | H3K27me3 promoter and body; bivalent TSS; H3K27ac promoter |
+[chromstate] best K by held-out likelihood: 12
+K=  6  heldout/bin=0.5250
+K=  8  heldout/bin=0.5142
+K= 10  heldout/bin=0.8363
+K= 12  heldout/bin=2.2687
+ n_states  train_loglik  heldout_loglik  heldout_loglik_per_bin           bic           aic  restart_spread  n_params
+        6  4.001662e+06    1.188668e+06                0.524985 -8.002015e+06 -8.003157e+06    2.926790e+06        83
+        8  3.826779e+06    1.164227e+06                0.514191 -7.651556e+06 -7.653304e+06    8.545524e+02       127
+       10  6.117603e+06    1.893635e+06                0.836340 -1.223238e+07 -1.223485e+07    1.494235e+05       179
+       12  1.618043e+07    5.136669e+06                2.268653 -3.235709e+07 -3.236038e+07    8.060437e+06       239
+```
 
-- **Active promoter chromatin primes exhaustion.** Active promoter configurations in TN
-  anticipate expression change towards exhaustion. In Fig. 6, *Pdcd1* and *Tigit* carry
-  weak active marking in TN that is amplified 4- to 9-fold as their expression rises.
-- **H3K4me3 follows transcription**, consistent with its transcription-coupled
-  deposition.
-- **H3K9me3 gain follows transcription.** This survives the correction despite its low
-  reliability, and offers a reading of the study's observation that narrow H3K9me3
-  peaks associate with *increased* expression in TEX.
-- **Polycomb in memory follows transcription.** Polycomb states in TMEM follow
-  transcription, as H3K27me3 is laid on genes such as *Sell* and *Ccr7* after they are
-  switched off.
-- **The correction changes the H3K27me3 result.** Before correction H3K27me3 appeared
-  to lead (+0.022 promoter, +0.051 body, TEX); after it, there is no clear order. The
-  bivalent anticipation of section 6 holds *within* bivalent promoters but does not make
-  H3K27me3 a genome-wide predictor.
+The table is also saved as `selectk_out/model_selection.tsv`, and drawn in
+`selectk_out/model_selection.pdf`. The score, the log-likelihood per bin on the held-out
+part (`heldout/bin`), should rise with more states and level off. Here it does not: it
+dips from six to eight states and then jumps at ten and twelve, and `restart_spread`
+shows that different starts of the same fit end far apart. This is typical of coverage
+tracks, which ChromState models on a log scale; with aligned reads (BAM files) the
+count model gives a smoother curve.
 
-**Effect sizes are small** (|asymmetry| ≤ 0.10 SD).
+When the curve gives no clear answer, choose the number of states you can still
+interpret, and check that the states make sense (section 5). We use ten.
 
-### 8.1 Marker genes (step 12; Fig. 6)
+## 4. Run the analysis
 
-For 25 canonical genes, Fig. 6 shows three panels in TN, TMEM and TEX:
-- **a**, promoter state composition;
-- **b**, each mark's promoter signal;
-- **c**, expression.
+`chromstate run` does the whole analysis in one command: it fits the model jointly on all
+16 samples, scores every bin, summarises every gene, and compares the conditions using
+the replicates. The options:
 
-**How a gene's state is measured.**
-- The promoter (TSS ± 1 kb) is ten 200 bp bins, and each bin has a probability for
-  every one of the 15 states.
-- The gene's composition is the mean over the ten bins, so a gene usually carries
-  several states. *Tox* in TN is 70% active TSS (central bins) and 30% flanking TSS
-  (downstream bins). Each individual bin here is called with probability ≈ 1.0, so the
-  mixtures arise mainly from different bins sitting in different states.
-- Panel a sums the 15 states into five classes for display. That hides magnitude, which
-  panel b restores.
-- These are descriptive per-gene readings, not per-gene statistical tests.
+| Option | Meaning |
+|---|---|
+| `--manifest`, `--chrom-sizes`, `--chroms`, `--blacklist` | the input, as above |
+| `-k 10` | number of states |
+| `--gtf` | genes: promoters, gene bodies and the regulatory window around each gene |
+| `--groups groups.tsv` | which samples are replicates of which condition |
+| `--resolution 200` | score at the 200 bp of the fit (the default, 10 bp, is finer and slower) |
+| `--max-restarts 4` | at most four starts of the fit (see below) |
 
-- **Naive genes are silenced by Polycomb.** *Sell* and *Ccr7* go from fully active
-  promoters in TN to bivalent or Polycomb-repressed promoters, with 20- to 60-fold lower
-  expression.
-- **Memory keeps, exhaustion poises.** *Tcf7*, *Lef1* and *Il7r* stay active in TMEM;
-  *Tcf7* and *Lef1* become bivalent in TEX.
-- **Effector genes are activated from repressed promoters.** *Klrg1* goes from fully
-  Polycomb in TN to fully active in TMEM and TEX.
-- **Primed exhaustion genes.** *Pdcd1* and *Tigit* (log2 expression ≈ 5 in TN) carry a
-  focal, weak active configuration in TN (*Pdcd1* H3K4me3 48, H3K27ac 13 reads per bin).
-  It is amplified 4- to 9-fold in TEX (H3K4me3 215, H3K27ac 116) as expression rises
-  about 100-fold. *Havcr2* instead starts near background and is activated de novo.
-- ***Tox* is held bivalent in memory.** Its H3K4me3 stays constant (53–67 reads), while
-  H3K27me3 rises from 1 to 14 in TMEM and falls back in TEX, where *Tox* is most
-  expressed.
-- **Bivalent genes resolve.** *Eomes* resolves from bivalent in TN to active in TEX.
+```bash
+chromstate run --manifest samples.txt --chrom-sizes mm10.chrom.sizes --chroms chr11 \
+               --blacklist mm10-blacklist.v2.bed.gz \
+               --gtf gencode.vM25.annotation.gtf.gz --groups groups.tsv \
+               -k 10 --resolution 200 --max-restarts 4 -o run_out
+```
 
----
+```text
+[chromstate] 518,400 bins per sample at 200 bp; in-memory run needs about 0.6 GB (counts 0.1, size factors 0.1, scores 0.3); streaming peak about 0.3 GB
+[chromstate] 64 input files, 518,452 bins of 200 bp (gene mode)
+[chromstate] WARNING: median_ratio normalisation assumes no global change in mark abundance between samples. If this experiment involves a perturbation expected to change a mark genome-wide (EZH2i, DNMTi, LSD1i), use spike-in normalisation instead -- otherwise the global effect will be normalised away.
+[chromstate] pooled 8,075,136 fine bins into 8,075,136 bins of 200 bp
+[chromstate] fitting 10 states …
+[chromstate] scoring 8,075,136 bins at 200 bp …
+[chromstate] quantifying 55,401 genes …
+[chromstate] done in 3876.4 s -> run_out
+```
 
-## 9. Scope and caveats
+The fit uses the 200 bp bins of every sample on chr11 (8 million rows); most of the time
+goes into it. `--max-restarts 4` caps how often it starts again from a new initial point.
+`REPORT.md` records how many starts reached the best fit; if only one did, the warning
+in the log says so, and more starts or fewer states give a more trustworthy fit.
 
-- **Pooled chromatin.** The analysis tracks are pooled. Replicate noise floors and
-  region-level differential tests (`cs.differential_regions`) were therefore not run.
-  Measurement reliability was estimated from the per-replicate tracks available
-  locally. For H3K27me3 and H3K9me3 it comes from another cell state, and for states
-  from their least reliable mark (section 8).
-- **Endpoints, not a time course.** TMEM and TEX are sampled 30 days after TN. The
-  ordering analysis describes which layer is predictive across that step; it does not
-  measure timing or establish causality.
-- **No spike-in.** Global differences in a mark between cell states are normalised away.
-- **Model fit.** The best 15-state optimum was reached by 1 of 16 restarts but is 47,600
-  log-likelihood units better than any other. The held-out likelihood was still rising
-  at K = 15.
+The output folder:
 
-**Recommended next steps:**
-- count per-replicate reads from the BAM files, which enables noise floors,
-  differential testing and an unbiased ordering test;
-- profile chromatin and RNA (ideally nascent RNA) at several time points during chronic
-  infection;
-- test candidate chromatin-first loci by targeted perturbation.
+```bash
+ls run_out run_out/*/ | head -70
+```
 
----
+```text
+run_out:
+differential
+figures
+genes
+model
+REPORT.md
+scores
+summary
 
-## 10. Adapting this analysis to your data
+run_out/differential/:
+promoter_figures
+promoter_genome_state_tests.tsv
+promoter_NOTES.md
+promoter_region_state_anova.tsv
+promoter_region_state_tests.tsv
+promoter_regions_TN_vs_TEX.tsv
+promoter_regions_TN_vs_TMEM.tsv
+promoter_state_summary.tsv
+promoters_TN_vs_TEX.tsv
+promoters_TN_vs_TMEM.tsv
 
-1. **Inputs.** Replace the paths in `common.py`: coverage tracks or, preferably, a
-   ChromHMM-style manifest of BAM files (`cs.build_dataset`), and a raw gene-count
-   table.
-2. **Marks and conditions.** Set `MARKS`, `CONDITIONS` and `TRAIN_CHROMS`. Bivalency
-   needs H3K4me3 and H3K27me3.
-3. **Steps.** Run steps 1–12. Steps 5, 8 and 9 need only the per-gene feature table from
-   step 4 and the RNA tables from step 3, so they work for any panel of marks and any
-   number of conditions with a common precursor.
+run_out/figures/:
+condition_differences.pdf
+emissions.pdf
+gene_alluvial_by_class.pdf
+gene_alluvial_distal_by_class.pdf
+gene_alluvial_distal.pdf
+gene_alluvial.pdf
+noise_floor_TN_vs_TEX.pdf
+noise_floor_TN_vs_TMEM.pdf
+pattern_counts.pdf
+region_alluvial_by_class.pdf
+region_alluvial.pdf
+state_percentages.pdf
+state_strength.pdf
+state_tests.pdf
+volcano_promoters_TN_vs_TEX.pdf
+volcano_promoters_TN_vs_TMEM.pdf
+
+run_out/genes/:
+candidate_elements.tsv
+distal_category_counts.tsv
+distal_dominant_states.tsv
+distal_pattern_counts.tsv
+gene_quantification.tsv.gz
+promoter_category_counts.tsv
+promoter_dominant_states.tsv
+promoter_pattern_counts.tsv
+
+run_out/model/:
+emissions.tsv
+states.tsv
+transitions.tsv
+
+run_out/scores/:
+state_scores.tsv.gz
+TEX_r1_segments.bed
+TEX_r2_segments.bed
+TEX_r3_segments.bed
+TEX_r4_segments.bed
+TMEM_r1_segments.bed
+TMEM_r2_segments.bed
+TMEM_r3_segments.bed
+TMEM_r4_segments.bed
+TN_d30_r1_segments.bed
+TN_d30_r2_segments.bed
+TN_d30_r3_segments.bed
+TN_d30_r4_segments.bed
+TN_d32_r1_segments.bed
+TN_d32_r2_segments.bed
+```
+
+`REPORT.md` summarises the run in words. The rest is organised by question:
+
+| Folder | Content |
+|---|---|
+| `model/` | the states: mark signal (`emissions.tsv`), names and naming rules (`states.tsv`) |
+| `scores/` | state scores per bin and sample, and one segment BED per sample |
+| `summary/` | share of the genome in each state, per sample and condition, with tests |
+| `genes/` | per gene and sample: how much of the promoter, body and regulatory window is in each state |
+| `differential/` | per promoter: the change in each state between conditions, against the replicate variation |
+| `figures/` | plots of all of the above, as PDF |
+
+## 5. The states
+
+```bash
+cut -f2,4 run_out/model/states.tsv | column -t -s $'\t'
+grep "Fitted" run_out/REPORT.md
+```
+
+```text
+label     rule
+Het_1     fold over genome mean: H3K9me3 1.7x
+Het_2     fold over genome mean: H3K9me3 4.4x
+Quies_1   fold over genome mean: no mark enriched
+Quies_2   fold over genome mean: no mark enriched
+Het_3     fold over genome mean: H3K9me3 3.6x
+Quies_3   fold over genome mean: no mark enriched
+EnhA      fold over genome mean: H3K27ac 1.6x
+ReprPCWk  fold over genome mean: H3K27me3 2.5x
+ReprPC    fold over genome mean: H3K27me3 9.8x, H3K4me3 2.1x, H3K9me3 1.1x
+TssA      fold over genome mean: H3K27ac 17.4x, H3K4me3 16.4x
+Fitted 10 states on 8,075,136 pooled bins (log-likelihood 7,167,967.2, 3 restarts, best reached 3 times).
+```
+
+Each state is named after the marks it carries, compared with their average along the
+chromosome:
+
+- `TssA`, H3K27ac and H3K4me3 at about 17 times the average: active promoters;
+- `ReprPC`, H3K27me3 at ten times the average with some H3K4me3: Polycomb-repressed
+  promoters, including the bivalent ones (H3K4me3 together with H3K27me3), which do not
+  get a state of their own at ten states;
+- `ReprPCWk` (weak Polycomb) and `EnhA` (weak H3K27ac, enhancer-like);
+- three H3K9me3 states (`Het_1`–`Het_3`) and three with no enriched mark
+  (`Quies_1`–`Quies_3`), which together cover most of the chromosome.
+
+All three starts reached the same best fit, which is what we want to see.
+
+<img src="../figures/tutorial2/emissions.png" alt="Mark signal in each state" width="480">
+
+*`figures/emissions.pdf`: mean signal of each mark in each state.*
+
+## 6. How much of the chromosome is in each state?
+
+`summary/state_summary_per_condition.tsv` gives the share of the bins in each state, as
+the mean over the replicates of a condition. `summary/state_tests.tsv` tests whether the
+share differs between conditions, against the variation between replicates. The states
+whose share changes by that test (`q_rep` below 0.05):
+
+```bash
+awk -F'\t' 'NR == 1 || $16 == "True"' run_out/summary/state_tests.tsv | cut -f1-6,14 | column -t
+```
+
+```text
+condition  reference  state     pct_ref  pct     delta_pct  q_rep
+TMEM       TN         Het_1     9.8105   6.3608  -3.4497    0.039131
+TMEM       TN         Het_2     8.9349   13.189  4.254      4.8752e-05
+TMEM       TN         Quies_1   14.835   12.766  -2.0693    0.019237
+TMEM       TN         ReprPC    1.3031   1.6682  0.36514    0.019237
+TEX        TN         ReprPCWk  3.2921   5.4691  2.177      0.044908
+```
+
+`pct_ref` and `pct` are the percentage of chr11 in the state in TN and in the other
+condition, `delta_pct` the difference and `q_rep` the false discovery rate of a t-test
+across the replicates. The active promoter state covers 2.8% of the chromosome in all
+three conditions. The changes are in the large, low-signal states, and in Polycomb:
+strong Polycomb gains in TMEM (1.3% to 1.7%) and weak Polycomb in TEX (3.3% to 5.5%).
+
+The table also has `p_block` and `q_block`, from a bootstrap over 100 kb blocks of the
+chromosome. That test does not use the replicates and calls almost every state
+significant; use the replicate test when you have replicates.
+
+<img src="../figures/tutorial2/state_percentages.png" alt="Share of each state per sample" width="560">
+
+*`figures/state_percentages.pdf`: share of each state, per condition.*
+
+## 7. Promoters
+
+For every gene, `genes/gene_quantification.tsv.gz` gives the fraction of its promoter
+(TSS ± 1 kb), body and regulatory window in each state, per sample.
+`genes/promoter_dominant_states.tsv` reduces each promoter to its main state in each
+condition, and the alluvial plot follows the promoters from one condition to the next:
+
+<img src="../figures/tutorial2/gene_alluvial.png" alt="Main promoter state in each condition" width="560">
+
+The patterns, counted over the 2,897 promoters on chr11 (main state in TN > TMEM > TEX):
+
+```bash
+head -9 run_out/genes/promoter_pattern_counts.tsv | column -t
+```
+
+```text
+pattern                  n_genes  fraction
+Quies_3>Quies_3>Quies_3  949      0.32758
+TssA>TssA>TssA           761      0.26269
+Quies_1>Quies_1>Quies_1  154      0.053158
+Quies_2>Quies_2>Quies_2  115      0.039696
+Quies_2>Quies_2>Quies_3  72       0.024853
+Het_2>Het_2>Het_2        70       0.024163
+Quies_2>Quies_3>Quies_3  51       0.017604
+Quies_1>Quies_3>Quies_3  42       0.014498
+```
+
+A third of the promoters are quiescent in all three conditions (mostly genes not
+expressed in T cells) and a quarter are active in all three. Most promoters keep their
+main state; the next section asks which ones change.
+
+## 8. Which promoters change?
+
+With replicates, ChromState asks for each promoter and state whether the difference
+between two conditions is larger than the differences between replicates of the same
+condition. The report gives the test and the number of promoters that pass, first for
+TMEM and then for TEX against TN:
+
+```bash
+grep "Differential promoters" run_out/REPORT.md | cut -c1-120
+grep -o "[0-9]* region(s) pass FDR 0.05; [0-9]* also clear the replicate noise floor of [0-9.]*" run_out/REPORT.md
+```
+
+```text
+Differential promoters TN vs TMEM: Moderated t-test on logit state occupancy across replicates, 8 versus 4 samples, 2897
+Differential promoters TN vs TEX: Moderated t-test on logit state occupancy across replicates, 8 versus 4 samples, 2897
+188 region(s) pass FDR 0.05; 47 also clear the replicate noise floor of 0.670.
+282 region(s) pass FDR 0.05; 65 also clear the replicate noise floor of 0.670.
+```
+
+Two filters are applied. The test (moderated t-test across replicates, false discovery
+rate 0.05) keeps promoters whose change is consistent across the replicates. The noise
+floor keeps those whose change is also large: larger than the change between two
+groups of replicates of the same condition. Promoters that pass both are marked
+`confident_change`. The strongest, TEX against TN:
+
+```bash
+f=run_out/differential/promoters_TN_vs_TEX.tsv
+(head -1 $f; awk -F'\t' '$29 == "True"' $f | sort -t$'\t' -k27,27g) | cut -f2,10,22,23,27 | head -16 | column -t
+```
+
+```text
+gene_name  tv_distance  top_gain  top_loss  qvalue
+Havcr2     0.99999      TssA      Quies_3   1.2923e-10
+Gm11695    1            Quies_3   TssA      1.2923e-10
+Ccl5       0.86942      TssA      Quies_3   2.6134e-08
+Lgalsl     0.88128      TssA      Quies_3   6.2026e-08
+Itgae      0.8947       Quies_3   TssA      1.2119e-07
+Slc16a5    0.99992      Quies_3   TssA      1.2119e-07
+Ccl3       0.97837      TssA      Quies_3   2.3029e-07
+Wipi1      0.84395      ReprPC    TssA      6.784e-07
+Tk1        0.97724      TssA      Quies_3   1.2311e-06
+Ccr7       0.98441      Quies_3   TssA      1.2311e-06
+Gm27511    0.88338      Quies_3   TssA      1.2311e-06
+Nsg2       0.99993      Quies_3   TssA      4.5525e-06
+Cd79b      0.75883      Quies_3   TssA      4.5525e-06
+Pcgf2      0.92519      TssA      Quies_3   4.6399e-06
+Afmid      0.9322       TssA      Quies_3   6.0859e-06
+```
+
+(The column numbers above are for ten states; each state adds a `delta_` column.)
+`tv_distance` is the fraction of the promoter's state composition that changes (0 to 1),
+`top_gain` and `top_loss` the states that gain and lose most. The list starts with genes
+known to change in exhausted T cells: *Havcr2* (TIM-3), *Ccl5* and *Ccl3* gain an active
+promoter, while *Ccr7*, a homing receptor of naive cells, and *Itgae* (CD103) lose
+theirs.
+
+<img src="../figures/tutorial2/volcano_promoters_TN_vs_TEX.png" alt="Volcano plot of promoter changes, TEX against TN" width="460">
+
+*`figures/volcano_promoters_TN_vs_TEX.pdf`.*
+
+## Next steps
+
+- [Tutorial 3](https://helenhuangmath.github.io/ChromState/docs/tutorial_expression.html):
+  which of these states predict gene expression, with `chromstate predict`.
+- [Tutorial 4](https://helenhuangmath.github.io/ChromState/docs/tutorial_views.html):
+  figures that compare state calls between conditions, with `chromstate fit` and
+  `chromstate views`.

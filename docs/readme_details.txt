@@ -1,6 +1,6 @@
 # ChromState: quantitative chromatin state analysis
 
-**Helen Huang** · Version 0.1.0 (research release) · Python package `chromstate`, R interface `chromstatR` · MIT licence
+**Hua Huang** · Version 0.1.0 (research release) · Python package `chromstate`, R interface `chromstatR` · MIT licence
 
 ---
 
@@ -810,6 +810,6 @@ interface tests on R release.
 ## 15. Licence and contact
 
 ChromState is released under the MIT licence (see [`LICENSE`](LICENSE)). It is
-developed by Helen Huang (Berger and Wherry laboratories, University of Pennsylvania).
+developed by Hua Huang (Berger and Wherry laboratories, University of Pennsylvania).
 Please report problems and requests through the
 [GitHub issue tracker](https://github.com/helenhuangmath/ChromState/issues).

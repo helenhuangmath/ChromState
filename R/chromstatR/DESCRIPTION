@@ -2,7 +2,7 @@ Package: chromstatR
 Type: Package
 Title: Quantitative Chromatin State Analysis
 Version: 0.1.0
-Authors@R: person("Helen", "Huang", role = c("aut", "cre"),
+Authors@R: person("Hua", "Huang", role = c("aut", "cre"),
                   email = "helenhuang.math@gmail.com")
 Description: R interface to the ChromState Python package for quantitative chromatin
     state analysis. Fits a joint negative-binomial hidden Markov model across samples,

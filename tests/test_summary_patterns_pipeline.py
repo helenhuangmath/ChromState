@@ -246,6 +246,48 @@ def test_pipeline_genome_mode_without_genes(tmp_path):
         RunConfig(n_states=10, n_fit_states=5)
 
 
+def test_pipeline_diff_switch(tmp_path):
+    fine, truth = _fine_sim()
+    kw = dict(mode="genome", resolution=10, fit_bin_size=200, n_states=truth.n_states,
+              n_restarts=1, max_restarts=1, figures=False, verbose=False)
+    f = _features(n_per_chrom=3, step=12_000, length=4_000, first=3_000)
+
+    # diff=False: several samples, each described on its own, nothing compared
+    res = run_pipeline(fine, str(tmp_path / "off"), RunConfig(diff=False, **kw), features=f, groups=GROUPS)
+    assert res.condition is None
+    assert os.path.exists(tmp_path / "off" / "summary" / "state_summary_per_sample.tsv")
+    assert os.path.exists(tmp_path / "off" / "genes" / "gene_quantification.tsv.gz")
+    assert not os.path.exists(tmp_path / "off" / "summary" / "condition_differences.tsv")
+    assert not os.path.exists(tmp_path / "off" / "summary" / "state_tests.tsv")
+    assert not os.path.exists(tmp_path / "off" / "differential")
+
+    # a single sample runs with the default and compares nothing
+    one = fine.subset_rows(fine.sample_mask("a1"))
+    assert one.samples == ["a1"]
+    res = run_pipeline(one, str(tmp_path / "one"), RunConfig(**kw))
+    assert res.condition is None
+    assert not os.path.exists(tmp_path / "one" / "summary" / "condition_differences.tsv")
+    with pytest.raises(ValueError, match="two or more conditions"):
+        run_pipeline(one, str(tmp_path / "bad"), RunConfig(diff=True, **kw))
+
+    # the command line maps --diff / --no-diff / neither to True / False / None
+    from chromstate.cli import build_parser
+
+    base = ["run", "--manifest", "m.tsv", "--chrom-sizes", "c.sizes"]
+    parser = build_parser()
+    assert parser.parse_args(base).diff is None
+    assert parser.parse_args(base + ["--no-diff"]).diff is False
+    assert parser.parse_args(base + ["--diff"]).diff is True
+
+    # diff=True with one condition, and diff=False with a fold change, are refused
+    with pytest.raises(ValueError, match="two or more conditions"):
+        run_pipeline(fine, str(tmp_path / "bad1"), RunConfig(diff=True, **kw),
+                     groups={"all": ["a1", "a2", "b1", "b2"]})
+    with pytest.raises(ValueError, match="diff=False"):
+        run_pipeline(fine, str(tmp_path / "bad2"), RunConfig(diff=False, **kw), groups=GROUPS,
+                     lfc=pd.Series({"g1": 1.0}), contrast=("A", "B"))
+
+
 def test_fine_binset_gene_mode_tiles_only_windows():
     from chromstate.genome import Genome
     from chromstate.pipeline import fine_binset

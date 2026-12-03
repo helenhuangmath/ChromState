@@ -35,8 +35,10 @@ For every genomic bin, ChromState reports:
 From these it measures how much of a promoter, gene or any region is in each state,
 tests how that changes between conditions with replicates, and ranks the states by how
 well they predict gene expression. ChromState is a Python package (`chromstate`) with a
-command line and an R interface (`chromstatR`). It reads ChromHMM's input table
-unchanged.
+command line. An R package (`chromstatR`) wraps the core steps: loading, normalisation,
+fitting, per-bin quantification, state flow, per-gene composition and state importance;
+the region-level tests, `chromstate run` and `chromstate predict` are available from
+Python and the command line only. ChromState reads ChromHMM's input table unchanged.
 
 ## Example results
 
@@ -45,6 +47,20 @@ samples): the mark level of each state, its share of the genome in every replica
 the change between conditions with replicate-based intervals.
 
 ![Chromatin states and their changes between CD8 T-cell conditions](docs/figures/paper/Fig3_a-d_states_and_changes.png)
+
+Where the states go between conditions, in naive (TN), memory (TMEM) and exhausted (TEX)
+CD8 T cells. Left: the state group of every promoter bin (TSS ± 1 kb) on chromosomes 4,
+11 and 15, with TN in the middle; a ribbon is the bins that move from one group to
+another. Right: the state calls along three genes, 5′ to 3′. *Tox* gains active
+chromatin along much of its length in exhausted cells, *Ccr7* goes from active to
+Polycomb, and *Il7r* loses most of its active gene body in exhausted cells. Both figures
+come from `chromstate fit` and `chromstate views`; see
+[Tutorial 4](https://helenhuangmath.github.io/ChromState/docs/tutorial_views.html).
+
+<p>
+<img src="docs/figures/views/alluvial_promoters.png" alt="Alluvial plot of promoter state groups in memory, naive and exhausted CD8 T cells" width="49%">
+<img src="docs/figures/views/state_barcodes_Tox_Ccr7_Il7r.png" alt="Chromatin state calls along Tox, Ccr7 and Il7r in naive, memory and exhausted CD8 T cells" width="49%">
+</p>
 
 Recovery of known states on simulated data, against published tools run on the same
 bins. The simulation draws counts from the model family ChromState fits, so read it
@@ -77,7 +93,7 @@ pip install -e ".[all]"                  # or: conda env create -f environment.y
 ```
 
 `[all]` adds `pysam` (BAM input), `pyBigWig` (bigWig input), `anndata` (single cells)
-and `numba` (speed). The R interface is installed with `R CMD INSTALL R/chromstatR`
+and `numba` (speed). The R package is installed with `R CMD INSTALL R/chromstatR`
 after the Python package. Details are in the
 [installation guide](https://helenhuangmath.github.io/ChromState/docs/INSTALL.html).
 
@@ -114,9 +130,10 @@ explains each step and shows the same analysis in Python.
 
 | | |
 |---|---|
-| [Tutorial 1: simulation](https://helenhuangmath.github.io/ChromState/docs/tutorial_simulation.html) | Known ground truth: state recovery, bivalency, perturbation detection, normalisation |
-| [Tutorial 2: CD8 T-cell differentiation](https://helenhuangmath.github.io/ChromState/docs/tutorial_cd8.html) | Naive, memory and exhausted cells: states, expression, bivalent promoters |
-| [Tutorial 3: expression prediction](https://helenhuangmath.github.io/ChromState/docs/tutorial_expression.html) | Which states predict expression level and its change |
+| [Tutorial 1: getting started](https://helenhuangmath.github.io/ChromState/docs/tutorial_simulation.html) | Simulated data with known states: `demo`, `selectk`, `fit`, `views`, `compare` (about a minute) |
+| [Tutorial 2: CD8 T cells with replicates](https://helenhuangmath.github.io/ChromState/docs/tutorial_cd8.html) | Public CUT&RUN tracks of naive, memory and exhausted cells: `selectk` and `run`, with tests between conditions |
+| [Tutorial 3: states and gene expression](https://helenhuangmath.github.io/ChromState/docs/tutorial_expression.html) | `predict` on the output of Tutorial 2: which states predict expression level and its change |
+| [Tutorial 4: comparing states between conditions](https://helenhuangmath.github.io/ChromState/docs/tutorial_views.html) | `fit` on pooled tracks, then `views`: alluvial, transition, chord, gene barcode, metagene and promoter figures |
 | [User guide](docs/USER_GUIDE.md) | Motivation, input data and every step of the workflow in detail |
 | [Algorithm](https://helenhuangmath.github.io/ChromState/docs/algorithm.html) | The statistical model |
 | [Commands](https://helenhuangmath.github.io/ChromState/docs/subcommands_index.html) · [File formats](https://helenhuangmath.github.io/ChromState/docs/fileformats_index.html) · [Python API](https://helenhuangmath.github.io/ChromState/docs/api/index.html) | Reference |

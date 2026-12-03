@@ -2,7 +2,8 @@
 
 This page compares ChromState with the *real* published chromatin segmentation tools
 (not reimplementations of their models), each run on ChromState's own bins through the
-harness in [`tools/`](../tools/README.md). It has three parts: what each tool is
+comparison harness. The harness is kept apart from the package and is not in this
+repository, so the `tools/...` paths and commands below refer to that harness. It has three parts: what each tool is
 (§1), what we measured (§2), and what the measurements do and do not support (§3).
 
 **Bottom line, with the caveat that comes first.** The test data are simulated from a
@@ -10,27 +11,28 @@ negative-binomial HMM, which is the model family ChromState fits (§3.1). That f
 ChromState by construction. Under that caveat:
 
 * **State recovery.** ChromState recovers the true states best (adjusted Rand index
-  0.84). The best real tools are ChromHMM 1.28 (0.74) and EpiCSeg 1.0 (0.72). Real
+  0.84). The best real tools are ChromHMM 1.28 (0.74) and EpiCSeg 1.0 (0.67). Real
   ChromHMM does slightly better than our ChromHMM-like reimplementation (0.70) on the
   same binarised input.
-* **Bivalency.** ChromState does **not** win. EpiCSeg detects bivalent bins better
-  (precision-recall AUC 0.68 vs 0.63, with the same scoring rule for both). The
-  binarised models do poorly (ChromHMM 0.15), and a no-model harmonic mean of the two
-  marks reaches 0.59.
-* **Speed.** ChromState is the fastest tool measured at every size: 8 s for 800,000
-  bins, against 23–31 s for ChromHMM, EpiCSeg and normR, and 204 s for diHMM. The
+* **Bivalency.** ChromState is highest in the current run (precision-recall AUC 0.63,
+  with the same scoring rule for every tool), but this is not a stable win. EpiCSeg
+  scored 0.17 in this run and 0.69 in an earlier run of the same command on macOS, where
+  it beat ChromState (§2.1). The binarised models do poorly (ChromHMM 0.15), and a
+  no-model harmonic mean of the two marks reaches 0.59.
+* **Speed.** ChromState is the fastest tool measured at every size: 5 s for 800,000
+  bins, against 16–26 s for ChromHMM, EpiCSeg and normR, and 116 s for diHMM. The
   ChromState timing uses numba, which is optional. Memory use is comparable once the
   data ChromState holds in-process is accounted for.
 * **What these numbers rest on.** All four real tools in this table ran and were checked
-  against their own outputs. Segway did not run on the Mac (§3.4) but did on real data
-  on a Linux cluster (§2.3). diHMM needed bug fixes to run at all, and its row is a
+  against their own outputs. Segway was not run on the simulation (§3.4) but was on real
+  data on a Linux cluster (§2.3). diHMM needed bug fixes to run at all, and its row is a
   lower bound (§3.3).
 * **On real data (§2.3, CD8 T-cell CUT&RUN, six tools including Segway).** Expression
   *level* is predicted equally well by every tool's promoter states (rho 0.56-0.61,
   raw marks 0.60). Expression *change* between naive and exhausted cells separates them:
   ChromState 0.36, EpiCSeg 0.30, the binarised tools 0.23, Segway 0.12. EpiCSeg finds
   promoters best (AUPRC 0.23), ChromState second (0.21). ChromState is the fastest
-  (25 s for 921k bin-rows; Segway and diHMM an hour each).
+  (19 s for 921k bin-rows; Segway and diHMM an hour each).
 
 ## 1. What each tool is
 
@@ -54,7 +56,7 @@ against its posterior argmax (100% agreement), EpiCSeg's BED against its posteri
 argmax (100%), and diHMM's labels against its own learned emission matrix (no bin
 assigned a state under which it has zero probability). Versions, commands and the
 changes each tool needed are in the adapter docstrings under
-`tools/toolbench/methods/` and in [`tools/README.md`](../tools/README.md).
+`tools/toolbench/methods/` and in `tools/README.md` of the harness.
 
 ## 2. Results
 
@@ -63,7 +65,8 @@ changes each tool needed are in the adapter docstrings under
 Data: `chromstate.simulate`. Four chromosomes × 25,000 bins of 200 bp × two
 conditions (control, treated; half of the bivalent bins become active promoters in the
 treated sample) = 200,000 bin-rows. Six marks, seven true states, 30% of bins blurred
-between two states, seed 0. Every tool was asked for 7 states. Command:
+between two states, seed 0. Every tool was asked for 7 states. The numbers below are
+from a run on a Linux cluster node (8 cores) on 2026-12-03. Command:
 
 ```bash
 bash tools/setup/benchrun.sh python tools/run_tools.py run -o compare_sim \
@@ -72,16 +75,16 @@ bash tools/setup/benchrun.sh python tools/run_tools.py run -o compare_sim \
 
 | Tool | Kind | ARI | Matched accuracy | Bivalency AUPRC (one rule) | Bivalency AUPRC (own score) | Magnitude (Spearman) | Overconfidence | ECE | Saturated calls | Mean segment (kb) | Runtime (s) | Peak memory (MB) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| ChromState | this package | **0.844** | **0.917** | 0.634 | 0.634 | **0.896** | **0.055** | **0.055** | 0.81 | 1.05 | 2.9 | — |
-| ChromHMM 1.28 | real, verified | 0.743 | 0.815 | 0.148 | 0.148 | 0.864 | 0.105 | 0.105 | 0.57 | 2.59 | 7.7 | 461 |
-| EpiCSeg 1.0 | real, verified | 0.724 | 0.862 | **0.685** | **0.685** | 0.853 | 0.113 | 0.113 | 0.82 | 0.69 | 14.5 | 503 |
-| normR 1.36.0 | real, verified; 61 mark patterns, not a segmentation | 0.483 | (0.811)* | 0.494 | 0.554 | 0.823 | — | — | — | 0.32 | 17.0 | 1081 |
-| diHMM (C++), nucleosome level | real, verified, patched (§3.3) | 0.302 | 0.557 | 0.141 | 0.141 | 0.591 | — | — | — | 0.65 | 110.5 | 439 |
-| Segway | real | not run: Docker CLI hung on this Mac (linux/amd64 emulation required) | | | | | | | | | | |
-| ChromHMM-like | reimplemented model | 0.705 | 0.807 | 0.191 | 0.199 | 0.836 | 0.087 | 0.087 | 0.47 | 2.80 | 1.7 | — |
+| ChromState | this package | **0.844** | **0.917** | **0.634** | **0.634** | **0.896** | **0.055** | **0.055** | 0.81 | 1.05 | 3.5 | — |
+| ChromHMM 1.28 | real, verified | 0.743 | 0.815 | 0.148 | 0.148 | 0.864 | 0.105 | 0.105 | 0.57 | 2.59 | 7.7 | 669 |
+| EpiCSeg 1.0 | real, verified | 0.672 | 0.785 | 0.172 | 0.172 | 0.877 | 0.184 | 0.184 | 0.78 | 0.60 | 10.9 | 476 |
+| normR 1.36.0 | real, verified; 61 mark patterns, not a segmentation | 0.483 | (0.811)* | 0.494 | 0.554 | 0.823 | — | — | — | 0.32 | 17.2 | 873 |
+| diHMM (C++), nucleosome level | real, verified, patched (§3.3) | 0.302 | 0.557 | 0.141 | 0.141 | 0.591 | — | — | — | 0.65 | 65.7 | 502 |
+| Segway | real | not run on the simulation; run on real data in §2.3 | | | | | | | | | | |
+| ChromHMM-like | reimplemented model | 0.705 | 0.809 | 0.195 | 0.204 | 0.836 | 0.085 | 0.085 | 0.47 | 2.80 | 2.1 | — |
 | Segway-like (Gaussian HMM) | reimplemented model | 0.832 | 0.907 | 0.504 | 0.504 | 0.886 | 0.067 | 0.067 | 0.82 | 0.95 | 2.8 | — |
-| Gaussian mixture | reimplemented model | 0.654 | 0.815 | 0.411 | 0.411 | 0.858 | 0.119 | 0.119 | 0.55 | 0.53 | 0.7 | — |
-| k-means | reimplemented model | 0.697 | 0.848 | 0.443 | 0.443 | 0.865 | 0.152 | 0.152 | 1.00 | 0.59 | 0.5 | — |
+| Gaussian mixture | reimplemented model | 0.654 | 0.815 | 0.411 | 0.411 | 0.858 | 0.119 | 0.119 | 0.55 | 0.53 | 0.6 | — |
+| k-means | reimplemented model | 0.697 | 0.848 | 0.443 | 0.443 | 0.865 | 0.152 | 0.152 | 1.00 | 0.59 | 1.8 | — |
 | Naive two-mark signal | no model | — | — | — | 0.591 | 0.739 | — | — | — | — | 0.01 | — |
 
 \* normR's matched accuracy maps 61 patterns onto 7 states many-to-one and is not
@@ -101,19 +104,23 @@ pairwise adjusted Rand index between tools.
 
 What the table supports:
 
-* **On this simulation, counts beat binarisation for state recovery.** The rows that
-  model signal magnitude (ChromState, the Gaussian HMM, EpiCSeg) recover states better
-  than the binarised ones (ChromHMM, the ChromHMM-like reimplementation, diHMM), which
-  see the same presence calls. The gap between ChromState (0.84) and real ChromHMM
+* **On this simulation, counts beat binarisation for state recovery.** ChromState and
+  the Gaussian HMM, which model signal magnitude, recover states better than the
+  binarised tools (ChromHMM, the ChromHMM-like reimplementation, diHMM), which see the
+  same presence calls. EpiCSeg also models counts but falls below ChromHMM in this run
+  (next point). The gap between ChromState (0.84) and real ChromHMM
   (0.74) is close to the gap with the reimplementation (0.70). So the reimplemented
   ChromHMM row in `chromstate compare` slightly *understates* the real tool, but it does
   not change the conclusion.
-* **EpiCSeg, the closest prior art, is the strongest external tool.** It edges out
-  ChromHMM on matched accuracy and beats every method, ChromState included, on
-  bivalency detection. Its ARI is slightly below ChromHMM's: it splits states more
-  finely (0.69 kb mean segments against 2.6 kb).
+* **EpiCSeg, the closest prior art, gives a different answer from run to run.** In this
+  run it recovers states less well than ChromHMM (ARI 0.67 against 0.74) and finds
+  bivalent bins at an AUPRC of 0.17. An earlier run of the same command on macOS gave
+  ARI 0.72 and a bivalency AUPRC of 0.69, the best of any tool. The scaling runs of §2.2
+  show the same spread (ARI 0.77, 0.67 and 0.59 at the three sizes). Its magnitude
+  score is the highest of the external tools (0.88), and it splits states more finely
+  than ChromHMM (0.60 kb mean segments against 2.6 kb).
 * **ChromState's posteriors are the best calibrated of the tools that report one**
-  (overconfidence 0.055 against 0.105 for ChromHMM and 0.113 for EpiCSeg). This is
+  (overconfidence 0.055 against 0.105 for ChromHMM and 0.184 for EpiCSeg). This is
   also the metric most exposed to the simulation bias of §3.1, because ChromState's
   likelihood is the generating one.
 * **A Gaussian HMM on log counts gets within 0.01 ARI of ChromState here.** The
@@ -155,7 +162,8 @@ at hand do not have (Tutorial 3, §6).
 
 Same simulator, four chromosomes, two conditions, three sizes (6,250 / 25,000 / 100,000
 bins per chromosome per sample, so 50,000 / 200,000 / 800,000 bin-rows). One run per tool
-per size, run sequentially, with a 20-minute cap (no tool reached it). Command:
+per size, run sequentially, with a 20-minute cap (no tool reached it), on a Linux
+cluster node (8 cores) on 2026-12-03. Command:
 
 ```bash
 bash tools/setup/benchrun.sh python tools/scaling.py -o scaling \
@@ -164,30 +172,32 @@ bash tools/setup/benchrun.sh python tools/scaling.py -o scaling \
 
 | Tool | 50k: runtime (s) | 50k: peak MB | 200k: runtime (s) | 200k: peak MB | 800k: runtime (s) | 800k: peak MB | ARI at 800k |
 |---|---|---|---|---|---|---|---|
-| ChromState† | **1.3** | 335 (floor 253) | **3.0** | 503 (floor 339) | **8.4** | 1124 (floor 658) | 0.845 |
-| ChromHMM 1.28 | 3.9 | 372 | 7.8 | 515 | 24.9 | 540 | 0.757 |
-| EpiCSeg 1.0 | 18.9 | 415 | 14.8 | 481 | 22.8 | 726 | 0.728 |
-| normR 1.36.0 | 15.0 | 1051 | 20.5 | 1042 | 31.0 | 1343 | 0.481 |
-| diHMM (C++, serial) | 12.5 | 119 | 109.8 | 440 | 204.5 | 1607 | 0.354 |
+| ChromState† | **2.7** | 398 (floor 306) | **2.6** | 562 (floor 377) | **4.7** | 1157 (floor 650) | 0.844 |
+| ChromHMM 1.28 | 4.2 | 304 | 7.1 | 717 | 19.9 | 753 | 0.756 |
+| EpiCSeg 1.0 | 8.9 | 421 | 9.9 | 475 | 16.2 | 696 | 0.587 |
+| normR 1.36.0 | 12.6 | 778 | 15.1 | 871 | 25.9 | 1078 | 0.480 |
+| diHMM (C++, serial) | 8.2 | 135 | 65.6 | 467 | 115.6 | 1928 | 0.354 |
 
 † ChromState runs in-process. Its peak is the whole child interpreter, including the
 simulated dataset, and "floor" is the same interpreter after simulating but before
-fitting. ChromState's own share at 800k is therefore about 470 MB. For the external
+fitting. ChromState's own share at 800k is therefore about 510 MB. For the external
 tools, peak memory is the tool's process tree. Raw numbers:
 [`figures/tool_comparison/scaling.csv`](figures/tool_comparison/scaling.csv).
 
 ![Scaling](figures/tool_comparison/scaling.pdf)
 
-* ChromState scales roughly linearly and is 2.6–3× faster than ChromHMM at every size
-  measured. It uses numba-compiled forward–backward with 2 restarts; without numba it
-  falls back to NumPy and would be slower (not measured here).
-* EpiCSeg and normR are dominated by fixed costs at small sizes: R start-up, Bioconductor
-  loading, and EpiCSeg's report rendering. That is why EpiCSeg took *longer* at 50k than
-  at 200k. Its iteration count also differs between datasets.
-* diHMM is the slowest by an order of magnitude and the only tool whose memory grows
-  steeply. It stores forward and backward cubes over 7 × 7 joint states per bin and runs
-  single-threaded (§3.3).
-* normR's ~1 GB is mostly the R/Bioconductor session it runs in, not its model.
+* ChromState is the fastest tool at every size: 1.6 times faster than ChromHMM at 50k
+  bin-rows and 4.2 times at 800k. Its run time does not grow between 50k and 200k
+  bin-rows, so fixed costs dominate there. It uses numba-compiled forward–backward with
+  2 restarts; without numba it falls back to NumPy and would be slower (not measured
+  here).
+* EpiCSeg and normR are dominated by fixed costs: R start-up, Bioconductor loading, and
+  EpiCSeg's report rendering. Their run time about doubles over a 16-fold increase in
+  data.
+* diHMM is the slowest tool at the two larger sizes, more than four times the next
+  slowest, and the only tool whose memory grows steeply. It stores forward and backward
+  cubes over 7 × 7 joint states per bin and runs single-threaded (§3.3).
+* normR's 0.8–1.1 GB is mostly the R/Bioconductor session it runs in, not its model.
 
 
 ### 2.3 Real data: CD8 T-cell CUT&RUN, every tool on the same bins
@@ -199,7 +209,7 @@ bin, rounded to counts), chromosome 19 in full: 307,158 bins x 3 conditions = 92
 bin-rows. Every tool was asked for 15 states, the number the published ChromState model
 used, and run on a Linux cluster node (8 cores). Segway could run here (Linux), so this
 is the first row for it. Commands and the figure definitions are in
-[`tools/README.md`](../tools/README.md#real-data-the-same-tools-on-the-cd8-t-cell-cutrun-bins);
+`tools/README.md` of the harness;
 results, figures (PDF and PNG), the tables and `REPORT.md` are in
 [`figures/tool_comparison/realdata_cd8_chr19/`](figures/tool_comparison/realdata_cd8_chr19/)
 (the raw run folders stay under the git-ignored `tmp/realbench/`).
@@ -210,12 +220,12 @@ cells -- with identical cross-validation for every row.
 
 | Tool | Segments (mean kb) | Promoter recovery AUPRC (any TSS / active TSS; chance 0.022 / 0.007) | Expression level rho | Expression change rho (Cl13 - Naive) | Agreement with ChromState (ARI) | Runtime (s) | Peak memory (MB) |
 |---|---|---|---|---|---|---|---|
-| ChromState | 3.40 | 0.205 / **0.238** | 0.58 | **0.36** | -- | **25** | (in-process) |
-| ChromHMM 1.28 (`-init random`) | 2.33 | 0.171 / 0.189 | 0.56 | 0.23 | 0.13 | 65 | 1527 |
-| EpiCSeg 1.0 | 3.81 | **0.233** / **0.251** | 0.56 | 0.30 | 0.62 | 51 | 827 |
-| normR 1.28 (16 mark patterns) | 1.20 | 0.143 / 0.143 | 0.59 | 0.23 | 0.22 | 22 | 1043 |
-| diHMM (C++) | 2.71 | 0.161 / 0.183 | 0.58 | 0.23 | 0.05 | 3501 | 6549 |
-| Segway 3.0.7 (10 training rounds) | 2.88 | 0.149 / 0.168 | **0.61** | 0.12 | 0.48 | 3498 | 4667 |
+| ChromState | 3.40 | 0.205 / **0.238** | 0.58 | **0.36** | -- | **19** | (in-process) |
+| ChromHMM 1.28 (`-init random`) | 2.33 | 0.171 / 0.189 | 0.56 | 0.23 | 0.13 | 89 | 1550 |
+| EpiCSeg 1.0 | 3.81 | **0.233** / **0.251** | 0.56 | 0.30 | 0.62 | 67 | 827 |
+| normR 1.28 (16 mark patterns) | 1.20 | 0.143 / 0.143 | 0.59 | 0.23 | 0.22 | 31 | 1047 |
+| diHMM (C++) | 2.71 | 0.161 / 0.183 | 0.58 | 0.23 | 0.05 | 3467 | 6554 |
+| Segway 3.0.7 (10 training rounds) | 2.88 | 0.149 / 0.168 | **0.61** | 0.12 | 0.48 | 3564 | 3919 |
 | Raw mark signal, no states | -- | -- | 0.60 | 0.34 | -- | -- | -- |
 
 *Promoter recovery*: per bin the score is its state's promoter rate learned on the other
@@ -248,8 +258,8 @@ What the real-data rows support:
   active-TSS task (0.233/0.251 against 0.205/0.238); the rest are 0.14-0.19. This is the
   same ordering as bivalency on the simulation: EpiCSeg's finer promoter states are its
   strength.
-* **Cost.** ChromState 25 s, EpiCSeg 51 s, ChromHMM 65 s for 921k bin-rows; diHMM and
-  Segway each needed 58 minutes and 4.7-6.5 GB. Segway was capped at 10 training rounds
+* **Cost.** ChromState 19 s, EpiCSeg 67 s, ChromHMM 89 s for 921k bin-rows; diHMM and
+  Segway each needed 58-59 minutes and 3.9-6.6 GB. Segway was capped at 10 training rounds
   and one instance (its defaults would run several restarts to convergence, which would
   take days on this input); its row is therefore a lower bound on Segway, as diHMM's is.
 * **Class shares differ more than the biology does.** On the same bins the tools put
@@ -326,9 +336,11 @@ labels have no ground truth in this simulation and are reported only descriptive
 
 ### 3.4 What did not run
 
-* **Segway did not run in the macOS simulation benchmark (§2.1-2.2)**: GMTK, its
-  inference engine, is Linux-only, and the Docker CLI hung on that machine. It *did* run
-  on the real data (§2.3) on a Linux cluster, through the adapter in
+* **Segway has not been run on the simulation (§2.1-2.2).** The first simulation
+  benchmark ran on macOS, where it could not run: GMTK, its inference engine, is
+  Linux-only, and the Docker CLI hung on that machine. The simulation has since been
+  rerun on a Linux cluster without adding Segway. It *did* run on the real data (§2.3)
+  on a Linux cluster, through the adapter in
   `tools/toolbench/methods/segway.py` (one genomedata archive with the samples as
   pseudo-chromosomes, `segway train` capped at 10 rounds, `segway annotate`; hard labels
   only). The adapter is marked `verified: false` until its output mapping has been
@@ -341,9 +353,10 @@ labels have no ground truth in this simulation and are reported only descriptive
 
 ### 3.5 Measurement limits
 
-Every number comes from a single run with one seed on one simulated genome, on a
-10-core Apple-silicon laptop with 16 GB of RAM. Expect a few percent of run-to-run
-timing noise, and treat accuracy differences of about 0.02 as noise too. Runtimes include
+Every number comes from a single run with one seed on one simulated genome, on one
+Linux cluster node (8 cores). Expect a few percent of run-to-run timing noise, and treat
+accuracy differences of about 0.02 as noise too. EpiCSeg is the exception: its accuracy
+moved by much more between an earlier run on a laptop and this one (§2.1). Runtimes include
 each tool's own I/O and, for EpiCSeg, the HTML report its `segment` command always
 renders. Peak memory for external tools is their whole process tree. For in-process
 methods in the scaling run it is the whole child interpreter, *including* the simulated

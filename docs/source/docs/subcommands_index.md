@@ -15,6 +15,7 @@ fit
 selectk
 run
 predict
+views
 compare
 demo
 export-chromhmm

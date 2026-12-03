@@ -3,7 +3,7 @@
 These PDF examples are included so the tutorials can be browsed without downloading
 datasets or running the analyses. Raw data, model files, and generated testing outputs
 are excluded from the repository. The original generated figures remain in the ignored
-`demo_out/figures/` and `analysis/scireports2025/out/figures/` directories.
+`demo_out/figures/` directory and with the analysis outputs outside the repository.
 
 ## Simulation
 
@@ -23,34 +23,14 @@ Run the [simulation tutorial](../tutorials/01_simulation.md) to generate these e
 - [12_normalization](simulation/12_normalization.pdf)
 - [13_calibration](simulation/13_calibration.pdf)
 
-## CD8 T-cell application
+## Tutorial figures
 
-See the [application tutorial](../tutorials/02_cd8_tcell_application.md) and
-[results and figure legends](../../analysis/scireports2025/RESULTS.md).
-
-Each panel, or row of panels that shares an axis, is its own PDF with 7 pt type; states
-are listed from active transcription start site to quiescent. Fig6, Fig7 and Fig9 are
-single figures.
-
-- [Fig1_a_mark_levels](scireports2025/Fig1_a_mark_levels.pdf)
-- [Fig1_b_state_share](scireports2025/Fig1_b_state_share.pdf)
-- [Fig1_c_model_selection](scireports2025/Fig1_c_model_selection.pdf)
-- [Fig1_d_expression_by_state](scireports2025/Fig1_d_expression_by_state.pdf)
-- [Fig2_a-c_prediction](scireports2025/Fig2_a-c_prediction.pdf)
-- [Fig2_d_single_marks](scireports2025/Fig2_d_single_marks.pdf)
-- [Fig3_a_promoter_class](scireports2025/Fig3_a_promoter_class.pdf)
-- [Fig3_b_later_expression](scireports2025/Fig3_b_later_expression.pdf)
-- [Fig4_a_marks](scireports2025/Fig4_a_marks.pdf)
-- [Fig4_b_promoter_states](scireports2025/Fig4_b_promoter_states.pdf)
-- [Fig5_a-c_importance](scireports2025/Fig5_a-c_importance.pdf)
-- [Fig6_marker_genes](scireports2025/Fig6_marker_genes.pdf)
-- [Fig7_tracks_Pdcd1](scireports2025/Fig7_tracks_Pdcd1.pdf)
-- [Fig7_tracks_Tcf7](scireports2025/Fig7_tracks_Tcf7.pdf)
-- [Fig7_tracks_Tigit](scireports2025/Fig7_tracks_Tigit.pdf)
-- [Fig7_tracks_Tox](scireports2025/Fig7_tracks_Tox.pdf)
-- [Fig8_a_poised_vs_silent](scireports2025/Fig8_a_poised_vs_silent.pdf)
-- [Fig8_b_chromatin_vs_rna](scireports2025/Fig8_b_chromatin_vs_rna.pdf)
-- [Fig9_chromatin_programs](scireports2025/Fig9_chromatin_programs.pdf)
+`tutorial1/`, `tutorial2/`, `tutorial3/` and `views/` (Tutorial 4) hold the PNGs shown
+in the tutorials. They are written when a tutorial page is built by running it:
+`tools/run_tutorial.py` executes `docs/tutorials/<name>.src.md` and writes
+`docs/tutorials/<name>.md` with the output of every command. The PDFs that ChromState
+writes are converted with `tools/pdf_to_png.py`. The README shows
+`views/alluvial_promoters.png` and `views/state_barcodes_Tox_Ccr7_Il7r.png`.
 
 ## Expression prediction (Tutorial 3)
 
@@ -63,8 +43,7 @@ occupancy vs hard labels vs raw signal; `predicted_vs_observed` = held-out predi
 
 ## Statistical figures of the differential report
 
-`statistics/` holds the output of `tools/make_stats_figures.py` (`sbatch/diag.sbatch`)
-on a simulated three-condition experiment with three replicates each (ReprPC -> TssA in
+`statistics/` holds the statistical figures of the differential report on a simulated three-condition experiment with three replicates each (ReprPC -> TssA in
 half of the Polycomb bins under `drug`, and in half of those under the weaker `drugB`):
 `volcano_*` (per region, with the noise floor), `state_volcano_*` (per state),
 `region_state_heatmap_*` (change in share), `state_gain_loss`, `pvalue_calibration_*`
@@ -78,13 +57,11 @@ a title, axes and legend only; explanations belong in the legend
 
 ## Paper figures (Nature format)
 
-`paper/` holds the five paper figures drawn by `tools/make_paper_figures.py` from saved
+`paper/` holds the five paper figures drawn from saved
 run tables (no refitting), with their legends in [paper/LEGENDS.md](paper/LEGENDS.md).
 Each panel, or row of panels that shares an axis, is its own file (`viz.save_panels`):
 6-7 pt type with 8 pt bold panel letters, vector PDF with editable text and a 600 dpi
-PNG copy; states are listed from active transcription start site to quiescent. The
-earlier composite pages are kept unchanged in [paper/v1.0/](paper/v1.0/) and
-[paper/v1.1/](paper/v1.1/).
+PNG copy; states are listed from active transcription start site to quiescent.
 
 - Figure 1, nine methods against simulated truth: [a-c_state_recovery](paper/Fig1_a-c_state_recovery.pdf), [d-e_perturbation_calibration](paper/Fig1_d-e_perturbation_calibration.pdf), [f_run_time](paper/Fig1_f_run_time.pdf)
 - Figure 2, six tools on CD8 T-cell CUT&RUN and ENCODE ChIP-seq: [a-c_cd8_tcells](paper/Fig2_a-c_cd8_tcells.pdf), [d-f_encode](paper/Fig2_d-f_encode.pdf), [g-h_tool_agreement](paper/Fig2_g-h_tool_agreement.pdf), [i_roadmap_agreement](paper/Fig2_i_roadmap_agreement.pdf)

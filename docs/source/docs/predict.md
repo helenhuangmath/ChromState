@@ -35,7 +35,9 @@ chromstate predict --genes run_out/genes/gene_quantification.tsv.gz \
 - `--expression` expects genes × samples with a `gene_id` column. Values are
   log-transformed unless `--expression-is-log` is given.
 - `--lfc` accepts two columns (`gene_id`, `log2fc`) or a DESeq2 or edgeR table.
-- `--model` is `hgb` (gradient-boosted trees, default), `xgboost` or `ridge`.
+- `--model` is `hgb` (gradient-boosted trees, default), `xgboost` (needs the optional `xgboost` package: `pip install "chromstate[xgboost]"`) or `ridge`.
+- `unique_r2` in `state_importance.tsv` is the held-out R² lost when a state is permuted, computed per permutation and averaged (5 permutations, 500 bootstrap resamples). Versions up to 1.1.0 averaged the permuted predictions first and reported about half of this value.
+- `chromstate fit --gtf --expression` ranks states by a different route (ridge on the promoter composition, loss of Spearman ρ); see the user guide, section 5.8.
 
 ## Options
 

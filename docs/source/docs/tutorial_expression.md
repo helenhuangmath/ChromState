@@ -1,3 +1,2 @@
-```{include} ../../tutorials/03_expression_prediction.md
-:relative-images:
+```{include} ../_generated/tutorial_expression.md
 ```

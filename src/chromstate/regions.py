@@ -421,9 +421,12 @@ def enhancer_contributions(
         pred = cross_validated_predictions(X, y, groups, make, min(n_splits, n_groups), seed,
                                            keys=table["gene_id"].to_numpy())
         heldout = float(_spearman_boot(y, pred, np.arange(len(y))[None])[0])
-    fitted = make(seed).fit(pd.DataFrame(X, columns=feat_cols), y)
-    imp = enhancer_importance(fitted, table, scores, feature_columns=feat_cols, rings=rings,
-                              samples=samples)
+    from ._threads import model_thread_limit
+
+    with model_thread_limit(*np.shape(X)[:2]):  # small tables: one OpenMP thread
+        fitted = make(seed).fit(pd.DataFrame(X, columns=feat_cols), y)
+        imp = enhancer_importance(fitted, table, scores, feature_columns=feat_cols, rings=rings,
+                                  samples=samples)
     imp = imp.merge(elements[["enhancer_id", "start", "end"]], on="enhancer_id", how="left")
     return {
         "elements": elements,

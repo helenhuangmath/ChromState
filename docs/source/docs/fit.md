@@ -32,7 +32,10 @@ chromstate fit --manifest cellmarkfiletable.txt --chrom-sizes mm10.chrom.sizes \
 
 - `--emission auto` picks the negative-binomial model for reads and a Gaussian or
   Bernoulli model for coverage tracks and peaks.
-- `--restarts` sets the minimum number of EM starts.
+- `--restarts` sets the minimum number of EM starts (default 3; the Python `fit()` default is 5). Restarting continues until the best fit has been reached twice, up to 20 starts.
+- With `--gtf`, the promoter is the TSS ± 2 kb. [`run`](run.md) uses TSS ± 1 kb by default, so the two commands give different promoter tables for the same annotation unless `run` is given `--promoter-upstream 2000 --promoter-downstream 2000`.
+- With `--gtf --expression`, state importance comes from a ridge model on the promoter composition (`chromstate.importance`: loss of Spearman ρ, 20 permutations, 200 bootstraps). [`run`](run.md) and [`predict`](predict.md) use a different route (`chromstate.regulation`: gradient boosting, loss of held-out R², 5 permutations, 500 bootstraps); the two importances are not the same number.
+- `--emission negative_multinomial` has no per-mark likelihood: the `llr_<mark>` columns and the attribution figure are left out.
 - Use [`selectk`](selectk.md) first if you do not know how many states to fit.
 
 ## Options

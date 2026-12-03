@@ -14,9 +14,8 @@ A table with, for every model, the agreement with the true states (adjusted Rand
 index), detection of bivalent bins, detection of perturbed bins and calibration error,
 plus the figures.
 
-To compare with the published software (ChromHMM, EpiCSeg, normR, diHMM, Segway) on
-simulated or real data, use the harness in `tools/toolbench`; see
-[Benchmarks](benchmarks.md).
+For the comparison with the published software (ChromHMM, EpiCSeg, normR, diHMM,
+Segway) on simulated and real data, see [Benchmarks](benchmarks.md).
 
 ## Options
 

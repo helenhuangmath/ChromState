@@ -6,4 +6,5 @@
 tutorial_simulation
 tutorial_cd8
 tutorial_expression
+tutorial_views
 ```

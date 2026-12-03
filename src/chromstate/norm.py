@@ -189,9 +189,10 @@ def normalize(
 def control_ratio(ds: ChromStateDataset, pseudocount: float = 1.0) -> Optional[np.ndarray]:
     """Signal-over-input ratio, or None when the manifest carried no control files.
 
-    Provided as a diagnostic and as an input to Gaussian emissions. The negative-binomial
-    path prefers to keep raw counts and use the control as an offset instead, since
-    ratios destroy the count scale.
+    A diagnostic only. No emission model uses the control track: :func:`chromstate.fit`
+    models the signal counts with the size factors as offsets and ignores
+    ``ds.control``, which is otherwise read only by the Poisson binarisation of the
+    benchmark baselines (``chromstate export-chromhmm`` and ``chromstate compare``).
     """
     if ds.control is None:
         return None
