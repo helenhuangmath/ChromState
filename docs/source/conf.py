@@ -71,8 +71,15 @@ def _generate() -> None:
     tutorials = {"01_simulation": "tutorial_simulation", "02_cd8_tcell_application": "tutorial_cd8",
                  "03_expression_prediction": "tutorial_expression", "04_cd8_state_views": "tutorial_views"}
     for source, page_name in tutorials.items():
-        with open(os.path.join(ROOT, "docs", "tutorials", f"{source}.md"), encoding="utf-8") as fh:
+        with open(os.path.join(ROOT, "docs", "tutorials", f"{source}.src.md"), encoding="utf-8") as fh:
             page = fh.read()
+        # Keep reader-facing commands and omit the runner's figure and data staging steps.
+        page = re.sub(
+            r"^```(\w+)[ \t]+(run|quiet|hidden)[ \t]*\n(.*?)^```[ \t]*$",
+            lambda block: "" if block[2] == "hidden" else f"```{block[1]}\n{block[3]}```",
+            page,
+            flags=re.MULTILINE | re.DOTALL,
+        )
         page = re.sub(r'<img src="\.\./figures/([^"]+)" alt="([^"]*)" width="(\d+)">',
                       lambda m: f"```{{image}} ../../figures/{m[1]}\n:alt: {m[2]}\n:width: {m[3]}px\n```", page)
         with open(os.path.join(out, f"{page_name}.md"), "w", encoding="utf-8") as fh:

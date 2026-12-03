@@ -95,7 +95,7 @@ false-discovery-rate control.
 **Validation against known ground truth.** Correctness is established on simulated data
 whose states and parameters are known. Competing models are reimplemented on identical
 input, with an equal computational budget, so that differences can be attributed to the
-model rather than to preprocessing ([Tutorial 1](https://github.com/helenhuangmath/ChromState/blob/main/docs/tutorials/01_simulation.md)).
+model rather than to preprocessing ([Tutorial 1](https://github.com/helenhuangmath/ChromState/blob/main/docs/tutorials/01_simulation.src.md)).
 
 ---
 
@@ -207,7 +207,7 @@ but refuses to fit the negative-binomial model to them, because a dispersion est
 from scaled or thresholded values has no meaning. If only replicate-pooled bigWig tracks
 are available, rounding a depth-scaled track to integers is a usable approximation for
 an exploratory analysis. Record that choice, as
-[Tutorial 2](https://github.com/helenhuangmath/ChromState/blob/main/docs/tutorials/02_cd8_tcell_application.md) does.
+[Tutorial 2](https://github.com/helenhuangmath/ChromState/blob/main/docs/tutorials/02_cd8_tcell_application.src.md) does.
 
 ### 4.3 Genome tiling, blacklist and controls
 
@@ -361,7 +361,7 @@ per-mark likelihood, so its quantification table has no `llr_<mark>` attribution
 and no attribution figure. `chromstate run` accepts `auto`, `nb`, `gaussian` and
 `bernoulli` only: the other count models cannot be rescaled to the scoring resolution. `chromstate.benchmark.algorithms.compare_algorithms`
 scores the count models by held-out likelihood on your data; the default is justified in
-[Tutorial 1 §7.2](https://github.com/helenhuangmath/ChromState/blob/main/docs/tutorials/01_simulation.md).
+[Tutorial 1](https://github.com/helenhuangmath/ChromState/blob/main/docs/tutorials/01_simulation.src.md).
 
 States are named automatically from their emission profiles with the Roadmap
 Epigenomics vocabulary (TssA, TssBiv, ReprPC, Het, Quies, …). The rule that produced
@@ -741,7 +741,7 @@ chromstate predict --genes run_out/genes/gene_quantification.tsv.gz --expression
 chromstate predict --genes ... --lfc deseq2.tsv --contrast TN,TEX --groups "TN=tn1,tn2;TEX=tex1,tex2" -o out
 ```
 
-[Tutorial 3](https://github.com/helenhuangmath/ChromState/blob/main/docs/tutorials/03_expression_prediction.md) runs this on the CD8 T-cell
+[Tutorial 3](https://github.com/helenhuangmath/ChromState/blob/main/docs/tutorials/03_expression_prediction.src.md) runs this on the CD8 T-cell
 data.
 
 **Single cells** (`chromstate.sc`). Histone states can be *fitted* in single-cell
@@ -775,7 +775,7 @@ The three worked tutorials are on the documentation site:
 
 ## 7. Comparison with external tools
 
-[Tutorial 1](https://github.com/helenhuangmath/ChromState/blob/main/docs/tutorials/01_simulation.md) compares statistical models on identical input. A separate harness, kept apart from the
+[Tutorial 1](https://github.com/helenhuangmath/ChromState/blob/main/docs/tutorials/01_simulation.src.md) compares statistical models on identical input. A separate harness, kept apart from the
 package, runs the **actual software** on ChromState's bins and scores every tool with
 one metric registry. The
 measured comparison, with caveats, is in [docs/tool_comparison.md](https://github.com/helenhuangmath/ChromState/blob/main/docs/tool_comparison.md).
