@@ -432,7 +432,7 @@ Mean ± s.d. over three simulations (10,000 bins × 4 chromosomes × 2 samples, 
 for 7 states with two restarts). Real ChromHMM is the actual software (version 1.28);
 every other competitor is its published statistical model reimplemented on the same bins
 (`chromstate.benchmark.baselines`), so differences are attributable to the model, not to
-preprocessing. Full table and reading guide: [Tutorial 1 §7.1](tutorials/01_simulation.md).
+preprocessing. See the [simulation tutorial](tutorials/01_simulation.src.md) for the tutorial workflow.
 
 | Method | ARI | Accuracy | Bivalency AUPRC | Calibration error | Runtime (s) |
 |---|---|---|---|---|---|
@@ -451,8 +451,8 @@ software: EpiSegMix's duration model and diHMM's binarisation are not reproduced
 real tools may do better or worse. And the comparison is at the level of segmentation,
 which is the one thing all seven do; the quantities ChromState adds on top (calibrated
 composition, noise floor, state importance) have no counterpart to compare against and
-are validated separately ([Tutorial 1 §7.3](tutorials/01_simulation.md),
-[Tutorial 2](tutorials/02_cd8_tcell_application.md)).
+are validated separately ([Tutorial 1](tutorials/01_simulation.src.md),
+[Tutorial 2](tutorials/02_cd8_tcell_application.src.md)).
 
 ## Sources
 

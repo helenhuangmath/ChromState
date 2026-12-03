@@ -7,7 +7,7 @@ are excluded from the repository. The original generated figures remain in the i
 
 ## Simulation
 
-Run the [simulation tutorial](../tutorials/01_simulation.md) to generate these examples.
+Run the [simulation tutorial](../tutorials/01_simulation.src.md) to generate these examples.
 
 - [01_emissions](simulation/01_emissions.pdf)
 - [02_transitions](simulation/02_transitions.pdf)
@@ -39,7 +39,7 @@ chr17-19 (`k12_level_*`: unsupervised 12-state fit, expression level; `k12_chang
 `defs_change_*`: Cl13-vs-Naive change for the unsupervised and the defined-state fit).
 `state_importance` = unique held-out R² per state; `representations` = quantitative vs
 occupancy vs hard labels vs raw signal; `predicted_vs_observed` = held-out predictions;
-`part_ranking` = promoter vs body. See [docs/tutorials/03_expression_prediction.md](../tutorials/03_expression_prediction.md).
+`part_ranking` = promoter vs body. See the [expression prediction tutorial](../tutorials/03_expression_prediction.src.md).
 
 ## Statistical figures of the differential report
 
