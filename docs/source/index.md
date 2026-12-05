@@ -8,26 +8,66 @@ Decoding Epigenetic Landscapes through Quantitative Chromatin State Modeling. Qu
 
 ## Introduction
 
-Patterns of histone modifications help identify active promoters, enhancers,
-and regions of repressed or bivalent chromatin.
-**ChromState** quantitatively models chromatin states from combinatorial histone modifications and characterizes regulatory transitions across biological conditions.
+```{include} ../../README.md
+:start-after: "## Introduction"
+:end-before: "## Example results"
+```
 
-Tools such as ChromHMM assign
-one state label to each genomic bin. ChromState keeps the same idea but treats the
-states as **quantities**. It fits a hidden Markov model with negative-binomial
-emissions to raw read counts, and reports for every bin the probability of each state.
-From those probabilities it computes how much of a promoter, gene or any region is in
-each state, tests how that changes between conditions with replicates, and measures
-which states predict gene expression.
+## Example results
 
-ChromState takes ChIP-seq, CUT&RUN, CUT&Tag or ATAC-seq data as BAM, BED, bigWig or
-peak files, in the same sample-by-mark table that ChromHMM uses.
+### Define states and their changes between conditions
+
+One model fitted to naive, memory and exhausted CD8 T cells (CUT&RUN, four marks, 16
+samples): the mark level of each state, its share of the genome in every replicate, and
+the change between conditions with replicate-based intervals.
 
 ![Chromatin states and their changes between CD8 T-cell conditions](_generated/Fig3_a-d_states_and_changes.png)
 
-*One model fitted to naive, memory and exhausted CD8 T cells (CUT&RUN, four marks, 16
-samples): mark level of each state, its share of the genome in every replicate, and the
-change between conditions. More figures are on the [benchmarks page](docs/benchmarks.md).*
+### State transitions along genes and promoters
+
+Where the states go between conditions, in naive (TN), memory (TMEM) and exhausted (TEX)
+CD8 T cells. Left: the chromatin state profile of three genes, 5′ to 3′. *Tox* gains active
+chromatin along much of its length in exhausted cells, *Ccr7* goes from active to
+Polycomb, and *Il7r* loses most of its active gene body in exhausted cells. Right: The alluvial plot illustrates chromatin state transitions across promoter bins (TSS ± 1 kb) on example selected chromosomes, with TN positioned centrally. Each ribbon represents promoter bins transitioning between chromatin state groups, with its width proportional to the number of bins. Both figures
+come from `chromstate fit` and `chromstate views`; see
+[Tutorial 4](docs/tutorial_views.md).
+
+```{image} ../figures/views/state_barcodes_Tox_Ccr7_Il7r.png
+:alt: Chromatin state calls along Tox, Ccr7 and Il7r in naive, memory and exhausted CD8 T cells
+:width: 54.5%
+```
+```{image} ../figures/views/alluvial_promoters.png
+:alt: Alluvial plot of promoter state groups in memory, naive and exhausted CD8 T cells
+:width: 43.5%
+```
+
+### Benchmark: state recovery on simulated data
+
+Recovery of known states on simulated data, against published tools run on the same
+bins. The simulation draws counts from the model family ChromState fits, so read it
+together with the [real-data benchmarks](docs/benchmarks.md).
+
+![State recovery on simulated data](_generated/Fig1_a-c_state_recovery.png)
+
+### Predicting gene expression from chromatin
+
+Per-gene state tables (promoter and gene body) predict RNA-seq on held-out chromosomes.
+**a**, Spearman correlation of the predicted and measured expression levels in CD8 T cells. **b**, **c**, How the gene is described matters most for the change
+between conditions: a hard state label loses most of the information about expression
+change; quantitative states keep it. The steps are in
+[Tutorial 3](docs/tutorial_expression.md).
+
+```{image} _generated/Fig4_a_predicted_vs_measured.png
+:alt: Predicted against measured expression in CD8 T cells on held-out chromosomes
+:width: 25%
+```
+```{image} _generated/Fig4_b-c_representations.png
+:alt: Expression prediction from six descriptions of a gene
+:width: 55.7%
+```
+
+All figures, with full legends, are on the
+[benchmarks page](docs/benchmarks.md).
 
 ## Start here
 
