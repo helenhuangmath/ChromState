@@ -6,6 +6,8 @@ All notable changes to ChromState are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-05
+
 ### Removed
 - The external-tool comparison harness (`tools/toolbench`, `tools/run_tools.py`,
   `tools/setup`), the real-data and figure scripts in `tools/`, and the paper analysis

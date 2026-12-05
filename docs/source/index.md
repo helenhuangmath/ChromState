@@ -2,7 +2,7 @@
 
 Decoding Epigenetic Landscapes through Quantitative Chromatin State Modeling. Quantitative chromatin state analysis for ChIP-seq, CUT&RUN, CUT&Tag, and ATAC-seq.
 
-[Release 1.1](https://github.com/helenhuangmath/ChromState/releases/tag/v1.1) ·
+[Release 1.2](https://github.com/helenhuangmath/ChromState/releases/tag/v1.2) ·
 [Installation](docs/INSTALL.md) · [Quick start](docs/quickstart.md) ·
 [Changelog](CHANGELOG.md)
 
@@ -90,12 +90,14 @@ quantification tables, and plots.
 chromstate demo -o demo_out
 ```
 
-## What’s in 1.1
+## What’s in 1.2
 
-- Poisson, zero-inflated negative-binomial, and negative multinomial emission models.
-- Gene-level state importance through [`chromstate fit`](docs/fit.md),
-  the [Python API](docs/api/index.md), and the R interface.
-- Expanded model benchmarks and validation on ENCODE ChIP-seq and CD8 T-cell CUT&RUN.
+- [`chromstate views`](docs/views.md) plots state transitions across conditions, including
+  alluvial plots, transition matrices, and gene barcodes.
+- [`chromstate run --no-diff`](docs/run.md) describes samples individually and skips
+  condition comparisons.
+- Revised [tutorials](docs/tutorial.md) cover simulated data, CD8 T cells, gene expression,
+  and changes in chromatin states.
 
 ## Support
 

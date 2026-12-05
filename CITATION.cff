@@ -5,8 +5,8 @@ type: software
 authors:
   - family-names: Huang
     given-names: Hua
-version: 1.1.0
-date-released: 2026-11-18
+version: 1.2.0
+date-released: 2026-12-05
 license: MIT
 repository-code: "https://github.com/helenhuangmath/ChromState"
 url: "https://helenhuangmath.github.io/ChromState/"

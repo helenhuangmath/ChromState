@@ -17,17 +17,17 @@ Optional packages:
 
 ## Install with pip
 
-The [GitHub release](https://github.com/helenhuangmath/ChromState/releases/tag/v1.1)
+The [GitHub release](https://github.com/helenhuangmath/ChromState/releases/tag/v1.2)
 provides a Python wheel and source distribution. Install the wheel with pip.
 
 ```bash
-python -m pip install https://github.com/helenhuangmath/ChromState/releases/download/v1.1/chromstate-1.1.0-py3-none-any.whl
+python -m pip install https://github.com/helenhuangmath/ChromState/releases/download/v1.2/chromstate-1.2.0-py3-none-any.whl
 ```
 
-To install version 1.1 with optional dependencies from Git:
+To install version 1.2 with optional dependencies from Git:
 
 ```bash
-python -m pip install "chromstate[all] @ git+https://github.com/helenhuangmath/ChromState.git@v1.1"
+python -m pip install "chromstate[all] @ git+https://github.com/helenhuangmath/ChromState.git@v1.2"
 ```
 
 From a clone, in editable mode:

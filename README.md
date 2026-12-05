@@ -89,7 +89,7 @@ All figures, with full legends, are on the
 ChromState needs Python 3.9 or later on Linux or macOS.
 
 ```bash
-python -m pip install "chromstate[all] @ git+https://github.com/helenhuangmath/ChromState.git@v1.1"
+python -m pip install "chromstate[all] @ git+https://github.com/helenhuangmath/ChromState.git@v1.2"
 ```
 
 Or from a clone, with pip or conda:
@@ -159,7 +159,7 @@ If you use ChromState in your work, please cite the software:
 @software{huang_chromstate_2026,
   author  = {Huang, Hua},
   title   = {ChromState: Decoding Epigenetic Landscapes through Quantitative Chromatin State Modeling},
-  version = {1.1.0},
+  version = {1.2.0},
   year    = {2026},
   url     = {https://github.com/helenhuangmath/ChromState}
 }
