@@ -1,6 +1,6 @@
-# ChromState: Decoding Epigenetic Landscapes through Quantitative Chromatin State Modeling
+# ChromState
 
-Quantitative chromatin state analysis for ChIP-seq, CUT&RUN, CUT&Tag, and ATAC-seq.
+Decoding Epigenetic Landscapes through Quantitative Chromatin State Modeling. Quantitative chromatin state analysis for ChIP-seq, CUT&RUN, CUT&Tag, and ATAC-seq.
 
 [Release 1.1](https://github.com/helenhuangmath/ChromState/releases/tag/v1.1) ·
 [Installation](docs/INSTALL.md) · [Quick start](docs/quickstart.md) ·
