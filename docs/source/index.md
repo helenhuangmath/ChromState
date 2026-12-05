@@ -104,19 +104,9 @@ Report bugs or request features in the
 
 ## Citation
 
-If you use ChromState, please cite the software:
-
-> Huang H. ChromState: Decoding Epigenetic Landscapes through Quantitative Chromatin State Modeling. Version 1.1.0 (2026).
-> https://github.com/helenhuangmath/ChromState
-
-```bibtex
-@software{huang_chromstate_2026,
-  author  = {Huang, Hua},
-  title   = {ChromState: Decoding Epigenetic Landscapes through Quantitative Chromatin State Modeling},
-  version = {1.1.0},
-  year    = {2026},
-  url     = {https://github.com/helenhuangmath/ChromState}
-}
+```{include} ../../README.md
+:start-after: "## Citation"
+:end-before: GitHub's "Cite this repository" button
 ```
 
 ## Contributing
