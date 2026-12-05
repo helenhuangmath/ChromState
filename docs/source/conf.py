@@ -39,6 +39,7 @@ html_baseurl = "https://helenhuangmath.github.io/ChromState/"
 html_theme = "sphinx_rtd_theme"
 html_title = f"ChromState {release} documentation"
 html_theme_options = {"navigation_depth": 3, "collapse_navigation": False}
+templates_path = ["_templates"]
 html_context = {
     "display_github": True,
     "github_user": "helenhuangmath",
