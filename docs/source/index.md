@@ -1,4 +1,4 @@
-# ChromState
+# ChromState: Decoding Epigenetic Landscapes through Quantitative Chromatin State Modeling
 
 Quantitative chromatin state analysis for ChIP-seq, CUT&RUN, CUT&Tag, and ATAC-seq.
 
@@ -8,8 +8,11 @@ Quantitative chromatin state analysis for ChIP-seq, CUT&RUN, CUT&Tag, and ATAC-s
 
 ## Introduction
 
-Histone modifications combine into chromatin states: active promoters, enhancers,
-Polycomb-repressed and bivalent regions, heterochromatin. Tools such as ChromHMM assign
+Patterns of histone modifications help identify active promoters, enhancers,
+and regions of repressed or bivalent chromatin.
+**ChromState** quantitatively models chromatin states from combinatorial histone modifications and characterizes regulatory transitions across biological conditions.
+
+Tools such as ChromHMM assign
 one state label to each genomic bin. ChromState keeps the same idea but treats the
 states as **quantities**. It fits a hidden Markov model with negative-binomial
 emissions to raw read counts, and reports for every bin the probability of each state.
@@ -63,13 +66,13 @@ Report bugs or request features in the
 
 If you use ChromState, please cite the software:
 
-> Huang H. ChromState: quantitative chromatin state analysis. Version 1.1.0 (2026).
+> Huang H. ChromState: Decoding Epigenetic Landscapes through Quantitative Chromatin State Modeling. Version 1.1.0 (2026).
 > https://github.com/helenhuangmath/ChromState
 
 ```bibtex
 @software{huang_chromstate_2026,
   author  = {Huang, Hua},
-  title   = {ChromState: quantitative chromatin state analysis},
+  title   = {ChromState: Decoding Epigenetic Landscapes through Quantitative Chromatin State Modeling},
   version = {1.1.0},
   year    = {2026},
   url     = {https://github.com/helenhuangmath/ChromState}
