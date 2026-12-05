@@ -1,4 +1,4 @@
-# ChromState: quantitative chromatin state analysis
+# ChromState: Decoding Epigenetic Landscapes through Quantitative Chromatin State Modeling
 
 [![Release](https://img.shields.io/github/v/release/helenhuangmath/ChromState)](https://github.com/helenhuangmath/ChromState/releases)
 [![Python](https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11%20%7C%203.12-blue)](pyproject.toml)
@@ -16,15 +16,11 @@
 
 ## Introduction
 
-Histone modifications combine into chromatin states: active promoters, enhancers,
-Polycomb-repressed and bivalent regions, heterochromatin. Tools such as
-[ChromHMM](https://doi.org/10.1038/nmeth.1906) assign one state label to each genomic
-bin. ChromState keeps the same idea but treats the states as **quantities**.
+Combinatorial patterns of histone modifications provide a molecular basis for distinguishing functional chromatin states and understanding how epigenetic regulation shapes gene expression, cellular identity, and cell fate. Quantitative characterization of these patterns is particularly important for uncovering dynamic regulatory changes across biological conditions.
 
-It fits a hidden Markov model with negative-binomial emissions to raw read counts from
-ChIP-seq, CUT&RUN, CUT&Tag or ATAC-seq, jointly across all samples, so a state means the
-same thing in every condition. Sequencing depth and spike-in normalisation enter the
-model as an offset instead of a rescaling of the data.
+**ChromState** is a computational framework designed to quantitatively model chromatin states and characterize regulatory transitions. It extends conventional chromatin segmentation approaches, such as [ChromHMM](https://doi.org/10.1038/nmeth.1906), by quantifying chromatin state probabilities, bivalency, and individual histone mark contributions rather than relying solely on discrete state assignments.
+
+ChromState employs a hidden Markov model with negative binomial emissions to directly model read counts from ChIP-seq, CUT&RUN, CUT&Tag, and ATAC-seq data. Joint modeling across samples establishes consistent chromatin state definitions, while sequencing depth and spike-in normalization factors are incorporated as model offsets. This quantitative framework enables replicate-based statistical comparisons, detection of subtle changes in chromatin activity, and systematic characterization of epigenetic dynamics across cellular states and experimental conditions.
 
 For every genomic bin, ChromState reports:
 
@@ -42,25 +38,29 @@ Python and the command line only. ChromState reads ChromHMM's input table unchan
 
 ## Example results
 
+### Define states and their changes between conditions
+
 One model fitted to naive, memory and exhausted CD8 T cells (CUT&RUN, four marks, 16
 samples): the mark level of each state, its share of the genome in every replicate, and
 the change between conditions with replicate-based intervals.
 
 ![Chromatin states and their changes between CD8 T-cell conditions](docs/figures/paper/Fig3_a-d_states_and_changes.png)
 
+### State transitions along genes and promoters
+
 Where the states go between conditions, in naive (TN), memory (TMEM) and exhausted (TEX)
-CD8 T cells. Left: the state group of every promoter bin (TSS ± 1 kb) on chromosomes 4,
-11 and 15, with TN in the middle; a ribbon is the bins that move from one group to
-another. Right: the state calls along three genes, 5′ to 3′. *Tox* gains active
+CD8 T cells. Left: the chromatin state profile of three genes, 5′ to 3′. *Tox* gains active
 chromatin along much of its length in exhausted cells, *Ccr7* goes from active to
-Polycomb, and *Il7r* loses most of its active gene body in exhausted cells. Both figures
+Polycomb, and *Il7r* loses most of its active gene body in exhausted cells. Right: The alluvial plot illustrates chromatin state transitions across promoter bins (TSS ± 1 kb) on example selected chromosomes, with TN positioned centrally. Each ribbon represents promoter bins transitioning between chromatin state groups, with its width proportional to the number of bins. Both figures
 come from `chromstate fit` and `chromstate views`; see
 [Tutorial 4](https://helenhuangmath.github.io/ChromState/docs/tutorial_views.html).
 
 <p>
-<img src="docs/figures/views/alluvial_promoters.png" alt="Alluvial plot of promoter state groups in memory, naive and exhausted CD8 T cells" width="49%">
-<img src="docs/figures/views/state_barcodes_Tox_Ccr7_Il7r.png" alt="Chromatin state calls along Tox, Ccr7 and Il7r in naive, memory and exhausted CD8 T cells" width="49%">
+<img src="docs/figures/views/state_barcodes_Tox_Ccr7_Il7r.png" alt="Chromatin state calls along Tox, Ccr7 and Il7r in naive, memory and exhausted CD8 T cells" width="54.5%">
+<img src="docs/figures/views/alluvial_promoters.png" alt="Alluvial plot of promoter state groups in memory, naive and exhausted CD8 T cells" width="43.5%">
 </p>
+
+### Benchmark: state recovery on simulated data
 
 Recovery of known states on simulated data, against published tools run on the same
 bins. The simulation draws counts from the model family ChromState fits, so read it
@@ -68,10 +68,18 @@ together with the [real-data benchmarks](https://helenhuangmath.github.io/ChromS
 
 ![State recovery on simulated data](docs/figures/paper/Fig1_a-c_state_recovery.png)
 
-Predicting gene expression from chromatin on held-out chromosomes. A hard state label
-loses most of the information about expression change; quantitative states keep it.
+### Predicting gene expression from chromatin
 
-<img src="docs/figures/paper/Fig4_b-c_representations.png" alt="Expression prediction from six descriptions of a gene" width="640">
+Per-gene state tables (promoter and gene body) predict RNA-seq on held-out chromosomes.
+**a**, Spearman correlation of the predicted and measured expression levels in CD8 T cells. **b**, **c**, How the gene is described matters most for the change
+between conditions: a hard state label loses most of the information about expression
+change; quantitative states keep it. The steps are in
+[Tutorial 3](https://helenhuangmath.github.io/ChromState/docs/tutorial_expression.html).
+
+<p>
+<img src="docs/figures/paper/Fig4_a_predicted_vs_measured.png" alt="Predicted against measured expression in CD8 T cells on held-out chromosomes" width="25%">
+<img src="docs/figures/paper/Fig4_b-c_representations.png" alt="Expression prediction from six descriptions of a gene" width="55.7%">
+</p>
 
 All figures, with full legends, are on the
 [benchmarks page](https://helenhuangmath.github.io/ChromState/docs/benchmarks.html).
@@ -144,13 +152,13 @@ explains each step and shows the same analysis in Python.
 
 If you use ChromState in your work, please cite the software:
 
-> Huang H. ChromState: quantitative chromatin state analysis. Version 1.1.0 (2026).
+> Huang H. ChromState: Decoding Epigenetic Landscapes through Quantitative Chromatin State Modeling.
 > <https://github.com/helenhuangmath/ChromState>
 
 ```bibtex
 @software{huang_chromstate_2026,
   author  = {Huang, Hua},
-  title   = {ChromState: quantitative chromatin state analysis},
+  title   = {ChromState: Decoding Epigenetic Landscapes through Quantitative Chromatin State Modeling},
   version = {1.1.0},
   year    = {2026},
   url     = {https://github.com/helenhuangmath/ChromState}

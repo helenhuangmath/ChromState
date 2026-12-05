@@ -1,4 +1,4 @@
-# ChromState: quantitative chromatin state analysis
+# ChromState: Decoding Epigenetic Landscapes through Quantitative Chromatin State Modeling
 
 **Hua Huang** · Version 0.1.0 (research release) · Python package `chromstate`, R interface `chromstatR` · MIT licence
 
